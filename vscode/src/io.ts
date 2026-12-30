@@ -5,7 +5,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { ordered } from './core';
 import { decode, encode, Encoding, Source } from './encoding';
 export { decode, Source } from './encoding';
-function readOrder(folder: string) {
+export function readOrder(folder: string) {
   const file = path.join(folder, 'order.xml');
   if (!fs.existsSync(file)) return [];
   const xml = fs.readFileSync(file, 'utf8');

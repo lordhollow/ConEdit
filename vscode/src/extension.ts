@@ -7,6 +7,7 @@ import { decode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
 import { installNavigation } from './navigation';
+import { changeOrder, moved, nextName, selectedChapters, validateName } from './chapters';
 
 const digest = (raw: Buffer) => createHash('sha256').update(raw).digest('hex');
 function signature(sources: Source[]) {
@@ -319,6 +320,113 @@ export function activate(context: v.ExtensionContext) {
     await remember();
     await focus(s, index);
   }
+  function activeChapter(row?: { book?: unknown; index?: number }) {
+    const editor = v.window.activeTextEditor;
+    const s = editor && sessions.get(editor.document.uri.toString());
+    if (!editor || !s?.sources || !s.folder || !s.input || (row?.book && row.book !== s))
+      throw Error('対象の結合タブで実行してください。');
+    const doc = editor.document;
+    const bodies = s.binder.verify(doc.getText());
+    const pos = doc.offsetAt(editor.selection.active);
+    const index =
+      row?.book === s && row.index !== undefined ? row.index : s.binder.chapterAtRange(pos, pos);
+    if (!s.sources[index]) throw Error('対象の章がありません。');
+    return { editor, doc, s, bodies, index, sources: s.sources, folder: s.folder, input: s.input };
+  }
+
+  async function partial(selection: boolean, row?: { book?: unknown; index?: number }) {
+    const { editor, doc, s, bodies, index, sources } = activeChapter(row);
+    const targets = selection
+      ? selectedChapters(
+          s.binder,
+          editor.selections.map((r) => ({
+            from: doc.offsetAt(r.start),
+            to: doc.offsetAt(r.end),
+          })),
+        )
+      : new Set([index]);
+    if (!targets.size) throw Error('保存する章の本文を選択してください。');
+    const count = sources.filter((c, i) => targets.has(i) && c.body !== bodies[i]).length;
+    const remaining = sources.some((c, i) => !targets.has(i) && c.body !== bodies[i]);
+    if (!remaining && doc.isDirty) {
+      if (!(await doc.save())) throw Error('保存できませんでした。');
+    } else if (count) {
+      // Keep the editor buffer intact. Only advance the selected on-disk baselines.
+      await s.save(sources.map((c, i) => (targets.has(i) ? bodies[i] : c.body)));
+      s.saved = new Binder(sources).text;
+    }
+    v.window.setStatusBarMessage(
+      count ? count + ' 章を保存しました。' : '対象の章に変更はありません。',
+      2500,
+    );
+  }
+
+  async function manage(
+    action: 'append' | 'insert' | 'up' | 'down' | 'move',
+    row?: { book?: unknown; index?: number },
+  ) {
+    const { doc, s, index, sources, folder, input } = activeChapter(row);
+    const names = sources.map((c) => c.name);
+    const anchor = fs.statSync(input).isFile() ? path.basename(fs.realpathSync.native(input)) : undefined;
+    const version = doc.version;
+    let next = names.slice(),
+      added: string | undefined,
+      position = index;
+    if (action === 'append' || action === 'insert') {
+      position = action === 'append' ? names.length : index;
+      const value = nextName(folder, names, anchor);
+      added = await v.window.showInputBox({
+        title: action === 'append' ? '末尾に章を追加' : names[index] + ' の直前に章を挿入',
+        prompt: '新しいファイル名（自動採番）',
+        value,
+        valueSelection: [0, value.length - path.extname(value).length],
+        validateInput: (n) => validateName(n, folder, path.extname(names[0]), anchor),
+      });
+      if (!added) return;
+      next.splice(position, 0, added);
+    } else {
+      if (action === 'move') {
+        const choice = await v.window.showQuickPick(
+          names.map((name, i) => ({ label: i + 1 + ' 番目', description: name, i })),
+          { title: names[index] + ' の移動後の位置' },
+        );
+        if (!choice) return;
+        position = choice.i;
+      } else position += action === 'up' ? -1 : 1;
+      if (position === index || position < 0 || position >= names.length) return;
+      next = moved(names, index, position);
+    }
+    if (doc.isDirty) {
+      if (
+        !(await v.window.showWarningMessage(
+          '章の構成を変更する前に、結合タブを保存しますか？',
+          { modal: true },
+          '保存して続行',
+        ))
+      )
+        return;
+      if (doc.version !== version || !(await doc.save())) return;
+    }
+    if (
+      doc.isClosed ||
+      doc.isDirty ||
+      doc.getText() !== s.saved ||
+      doc.version !== version ||
+      v.window.activeTextEditor?.document !== doc ||
+      dirty(path.join(folder, 'order.xml')) ||
+      records(root).some((r) => r.folder === folder) ||
+      sources.some((c) => dirty(path.join(folder, c.name))) ||
+      JSON.stringify(signature(readGroup(input).sources)) !== JSON.stringify(signature(sources))
+    )
+      throw Error('未保存の変更、外部変更または中断した保存があります。確認してから再実行してください。');
+    const tabs = v.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
+    changeOrder(folder, names, next, anchor, added);
+    const { sources: updated } = readGroup(input);
+    await present(input, folder, updated, position);
+    for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
+  }
   async function reinterpret(uri: v.Uri, index: number) {
     const s = session(uri);
     const doc = v.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
@@ -463,6 +571,11 @@ export function activate(context: v.ExtensionContext) {
   }
   context.subscriptions.push(
     v.commands.registerCommand('coneditor.open', (uri?: v.Uri) => open(uri)),
+    v.commands.registerCommand('coneditor.saveChapter', (row) => partial(false, row)),
+    v.commands.registerCommand('coneditor.saveSelection', () => partial(true)),
+    ...(['append', 'insert', 'up', 'down', 'move'] as const).map((action) =>
+      v.commands.registerCommand('coneditor.' + action, (row) => manage(action, row)),
+    ),
     v.commands.registerCommand('coneditor.reinterpret', reinterpret),
     v.commands.registerCommand('coneditor.unify', unify),
     v.commands.registerCommand('coneditor.split', split),

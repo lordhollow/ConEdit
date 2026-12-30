@@ -147,6 +147,51 @@ exports.run = async function () {
     assert.equal(v.window.activeTextEditor.document.uri.toString(), v.Uri.file(chapter(2)).toString());
     assert.equal(v.window.activeTextEditor.selection.active.line, 1);
     assert.equal(v.window.activeTextEditor.selection.active.character, 1);
+    await v.commands.executeCommand('coneditor.open', target);
+    const part = v.window.activeTextEditor;
+    const old = [1, 2, 10].map((i) => fs.readFileSync(name(i), 'utf8'));
+    const starts = [0, 2, 5];
+    await part.edit((b) => starts.forEach((i) => b.insert(new v.Position(i, 0), '※')));
+    part.selection = new v.Selection(2, 0, 2, 0);
+    await v.commands.executeCommand('coneditor.saveChapter');
+    assert.ok(part.document.isDirty);
+    assert.deepEqual(
+      [1, 2, 10].map((i) => fs.readFileSync(name(i), 'utf8')),
+      [old[0], '※' + old[1], old[2]],
+    );
+    part.selection = new v.Selection(0, 0, 5, 0);
+    await v.commands.executeCommand('coneditor.saveSelection');
+    assert.ok(part.document.isDirty);
+    assert.equal(fs.readFileSync(name(1), 'utf8'), '※' + old[0]);
+    assert.equal(fs.readFileSync(name(10), 'utf8'), old[2]);
+    part.selection = new v.Selection(5, 0, 5, 0);
+    await v.commands.executeCommand('coneditor.saveChapter');
+    assert.equal(part.document.isDirty, false);
+    assert.equal(fs.readFileSync(name(10), 'utf8'), '※' + old[2]);
+    await v.commands.executeCommand('coneditor.up');
+    const reordered = v.window.activeTextEditor;
+    assert.equal(reordered.document.lineAt(2).text, '※' + old[2].split('\r\n')[0]);
+    assert.equal(reordered.selection.active.line, 2);
+    async function acceptName(action) {
+      const accept = setTimeout(
+        () => v.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'),
+        500,
+      );
+      const cancel = setTimeout(() => v.commands.executeCommand('workbench.action.closeQuickOpen'), 3000);
+      try {
+        await v.commands.executeCommand('coneditor.' + action);
+      } finally {
+        clearTimeout(accept);
+        clearTimeout(cancel);
+      }
+    }
+    await acceptName('insert');
+    assert.equal(fs.readFileSync(name(11), 'utf8'), '');
+    assert.equal(v.window.activeTextEditor.document.lineAt(2).text, '');
+    await acceptName('append');
+    assert.equal(fs.readFileSync(name(12), 'utf8'), '');
+    const appended = v.window.activeTextEditor;
+    assert.equal(appended.selection.active.line, appended.document.lineCount - 1);
   } finally {
     await v.commands.executeCommand('workbench.action.closeAllEditors');
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
