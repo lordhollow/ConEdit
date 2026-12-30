@@ -185,11 +185,29 @@ exports.run = async function () {
         clearTimeout(cancel);
       }
     }
-    await acceptName('insert');
-    assert.equal(fs.readFileSync(name(11), 'utf8'), '');
-    assert.equal(v.window.activeTextEditor.document.lineAt(2).text, '');
-    await acceptName('append');
-    assert.equal(fs.readFileSync(name(12), 'utf8'), '');
+    async function typeInNewChapter(action, number) {
+      await v.commands.executeCommand('actions.find');
+      await acceptName(action);
+      const editor = v.window.activeTextEditor;
+      const line = editor.selection.active.line;
+      assert.equal(editor.document.lineAt(line).text, '');
+      assert.equal(fs.readFileSync(name(number), 'utf8'), '');
+      const text = '新しい章' + number;
+      await v.commands.executeCommand('type', { text });
+      assert.equal(editor.document.lineAt(line).text, text);
+      const labels = await v.commands.executeCommand('vscode.executeCodeLensProvider', editor.document.uri);
+      assert.ok(
+        labels.some(
+          (lens) =>
+            lens.range.start.line === line && lens.command.title.includes('《本文' + number + '.txt》'),
+        ),
+      );
+      assert.ok(await editor.document.save());
+      assert.equal(fs.readFileSync(name(number), 'utf8'), text);
+    }
+    await typeInNewChapter('insert', 11);
+    assert.equal(v.window.activeTextEditor.document.lineAt(2).text, '新しい章11');
+    await typeInNewChapter('append', 12);
     const appended = v.window.activeTextEditor;
     assert.equal(appended.selection.active.line, appended.document.lineCount - 1);
   } finally {

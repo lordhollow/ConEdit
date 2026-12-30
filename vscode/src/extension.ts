@@ -92,6 +92,31 @@ export function activate(context: v.ExtensionContext) {
   }
   const events = new v.EventEmitter<v.FileChangeEvent[]>();
   const lenses = new v.EventEmitter<void>();
+  // CodeLens is rendered asynchronously. Mark empty input lines independently,
+  // without putting a placeholder in the document or its undo history.
+  const emptyChapter = v.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    borderWidth: '1px 0 0 0',
+    borderStyle: 'solid',
+    borderColor: new v.ThemeColor('editorGroup.border'),
+    after: {
+      contentText: 'ここから本文を入力',
+      color: new v.ThemeColor('editorGhostText.foreground'),
+      margin: '0 0 0 1em',
+    },
+  });
+  function markEmpty(editor: v.TextEditor) {
+    const binder = sessions.get(editor.document.uri.toString())?.binder;
+    if (!binder) return;
+    const ranges = binder.blocked
+      ? []
+      : binder.spans.flatMap(({ start, end }) => {
+          if (start !== end) return [];
+          const p = editor.document.positionAt(start);
+          return [new v.Range(p, p)];
+        });
+    editor.setDecorations(emptyChapter, ranges);
+  }
   function caption(s: Session, i: number) {
     const source = s.sources?.[i];
     return '《' + s.binder.chapters[i].name + '》' + (source ? '  ' + formats[source.encoding].label : '');
@@ -164,6 +189,8 @@ export function activate(context: v.ExtensionContext) {
   context.subscriptions.push(
     events,
     lenses,
+    emptyChapter,
+    v.window.onDidChangeVisibleTextEditors((editors) => editors.forEach(markEmpty)),
     v.commands.registerCommand('coneditor.protect', protect),
     v.languages.registerDocumentPasteEditProvider(
       { scheme: 'conedit' },
@@ -260,6 +287,7 @@ export function activate(context: v.ExtensionContext) {
             'ConEditor: 境界を変更したため保存を停止しました。元に戻してください。',
           );
       }
+      for (const editor of v.window.visibleTextEditors) if (editor.document === document) markEmpty(editor);
       refresh(true);
     }),
     v.workspace.onDidOpenTextDocument((doc) => {
@@ -289,8 +317,14 @@ export function activate(context: v.ExtensionContext) {
       v.workspace.textDocuments.find((d) => d.uri.toString() === s.uri.toString()) ??
       (await v.workspace.openTextDocument(s.uri, { encoding: 'utf8' }));
     const p = doc.positionAt(s.binder.spans[index].start);
-    await v.window.showTextDocument(doc, { preview: false, selection: new v.Range(p, p) });
+    const editor = await v.window.showTextDocument(doc, {
+      preview: false,
+      preserveFocus: false,
+      selection: new v.Range(p, p),
+    });
+    markEmpty(editor);
     refresh();
+    return editor;
   }
   async function show(binder: Binder, save: Session['save'], title: string, index = 0) {
     const uri = v.Uri.from({ scheme: 'conedit', path: '/' + randomUUID() + '/' + title + '.conedit' });
@@ -318,7 +352,7 @@ export function activate(context: v.ExtensionContext) {
     });
     const { s, remember } = bind(uri, input, folder, sources);
     await remember();
-    await focus(s, index);
+    return focus(s, index);
   }
   function activeChapter(row?: { book?: unknown; index?: number }) {
     const editor = v.window.activeTextEditor;
@@ -424,8 +458,20 @@ export function activate(context: v.ExtensionContext) {
       .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
     changeOrder(folder, names, next, anchor, added);
     const { sources: updated } = readGroup(input);
-    await present(input, folder, updated, position);
+    const editor = await present(input, folder, updated, position);
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
+    // Wait for the tree selection and old tab closure before focusing the editor.
+    // A find widget can be carried over when VS Code reuses the editor group.
+    await navigation();
+    if (v.window.activeTextEditor !== editor) return;
+    lenses.fire();
+    if (!added) return;
+    await v.commands.executeCommand('closeFindWidget');
+    if (v.window.activeTextEditor !== editor) return;
+    await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    if (v.window.activeTextEditor === editor) {
+      editor.revealRange(editor.selection, v.TextEditorRevealType.InCenter);
+    }
   }
   async function reinterpret(uri: v.Uri, index: number) {
     const s = session(uri);

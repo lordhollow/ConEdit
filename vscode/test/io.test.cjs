@@ -121,20 +121,27 @@ test('child exits during save, next process recovers', (t) => {
 const voice = path.resolve(__dirname, '../../Sample/voice');
 test('voice on disposable copy', { skip: !fs.existsSync(voice) }, (t) => {
   const { folder, root, file } = fixture(t);
-  for (const n of fs.readdirSync(voice).filter((n) => n.endsWith('.txt')))
-    fs.copyFileSync(path.join(voice, n), file(n));
+  const files = fs.readdirSync(voice).filter((n) => n.endsWith('.txt'));
+  for (const n of files) fs.copyFileSync(path.join(voice, n), file(n));
   const { sources, index } = load(file('v_9.txt'));
-  assert.equal(sources.length, 13);
-  assert.equal(index, 9);
+  const series = files
+    .filter((n) => /^v_\d+\.txt$/.test(n))
+    .sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }));
+  assert.deepEqual(
+    sources.map((s) => s.name),
+    series,
+  );
+  assert.equal(sources[index].name, 'v_9.txt');
+  const last = sources.length - 1;
   const b = new Binder(sources);
   const bodies = b.verify(b.text);
   bodies[0] += '変更';
-  bodies[12] += '変更';
+  bodies[last] += '変更';
   save(root, folder, sources, bodies, clean);
   for (const [i, s] of sources.entries()) {
     const expected = Buffer.concat([
       fs.readFileSync(path.join(voice, s.name)),
-      Buffer.from(i === 0 || i === 12 ? '変更' : ''),
+      Buffer.from(i === 0 || i === last ? '変更' : ''),
     ]);
     assert.deepEqual(fs.readFileSync(file(s.name)), expected);
   }

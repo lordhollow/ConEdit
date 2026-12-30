@@ -65,6 +65,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   const changed = new v.EventEmitter<void>();
   let rows: Row[] = [];
   let current = -1;
+  let pendingReveal: Thenable<void> = Promise.resolve();
   const view = v.window.createTreeView<Row>('coneditor.chapters', {
     treeDataProvider: {
       onDidChangeTreeData: changed.event,
@@ -78,7 +79,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   function reveal() {
     const row = rows[current];
     if (view.visible && row)
-      void view.reveal(row, { select: true, focus: false }).then(undefined, () => {});
+      pendingReveal = view.reveal(row, { select: true, focus: false }).then(undefined, () => {});
   }
   function update(redraw = false) {
     const editor = v.window.activeTextEditor;
@@ -93,6 +94,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
       current = index;
       reveal();
     }
+    return pendingReveal;
   }
   async function jump(index: number, uri?: v.Uri) {
     const editor = v.window.activeTextEditor;
