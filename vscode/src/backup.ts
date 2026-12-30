@@ -285,6 +285,9 @@ export function installBackup(
       });
   return {
     checkpoint,
+    beforeEdit(book: Book, doc: v.TextDocument) {
+      if (enabled() && doc.isDirty) store(book, doc, false, true);
+    },
     close(book: Book, doc: v.TextDocument) {
       checkpoint(book, true, doc);
       slots.delete(book.uri.toString());

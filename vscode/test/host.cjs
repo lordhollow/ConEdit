@@ -99,6 +99,7 @@ exports.run = async function () {
     path = require('node:path');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'conedit-host-'));
   try {
+    await require('./copilot.cjs')(dir);
     const syncFile = (n) => path.join(dir, '外部' + n + '.txt');
     fs.writeFileSync(syncFile(1), '先頭');
     fs.writeFileSync(syncFile(2), '末尾');

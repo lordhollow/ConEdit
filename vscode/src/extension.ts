@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { changeLabel } from './changes';
 import { installReview } from './review';
 import { ExternalChanges } from './external';
+import { installTools } from './copilot';
 import { installBackup } from './backup';
 import { Binder, ordered, series, SortOrder } from './core';
 import * as path from 'node:path';
@@ -729,7 +730,8 @@ export function activate(context: v.ExtensionContext) {
     action: 'append' | 'insert' | 'up' | 'down' | 'move',
     row?: { book?: unknown; index?: number },
   ) {
-    const { doc, s, index, sources, folder, input } = activeChapter(row);
+    const state = activeChapter(row);
+    const { doc, index, sources, folder, input } = state;
     const names = sources.map((c) => c.name);
     const anchor = fs.statSync(input).isFile() ? path.basename(fs.realpathSync.native(input)) : undefined;
     const version = doc.version;
@@ -771,18 +773,50 @@ export function activate(context: v.ExtensionContext) {
         return;
       if (doc.version !== version || !(await doc.save())) return;
     }
+    await restructure(state, version, next, position, added);
+  }
+  type ChapterState = ReturnType<typeof activeChapter>;
+  function verifyDisk({ s, input, folder, sources }: ChapterState) {
     if (
-      doc.isClosed ||
-      doc.isDirty ||
-      doc.getText() !== s.saved ||
-      doc.version !== version ||
-      v.window.activeTextEditor?.document !== doc ||
+      s.external?.text !== undefined ||
       dirty(path.join(folder, 'order.' + orderFormat(folder, preference(input)))) ||
       records(root).some((r) => r.folder === folder) ||
       sources.some((c) => dirty(path.join(folder, c.name))) ||
       JSON.stringify(signature(readGroup(input).sources)) !== JSON.stringify(signature(sources))
     )
-      throw Error('未保存の変更、外部変更または中断した保存があります。確認してから再実行してください。');
+      throw Error(
+        '未保存の元ファイル、外部変更または中断した保存があります。確認してから再実行してください。',
+      );
+  }
+  installTools(
+    context,
+    activeChapter,
+    verifyDisk,
+    ({ s, doc }) => backup.beforeEdit(s, doc),
+    (state, proposal) => {
+      const { index, position, added } = proposal.structure!;
+      return restructure({ ...state, index }, state.doc.version, proposal.names, position, added);
+    },
+  );
+  async function restructure(
+    state: ChapterState,
+    version: number,
+    next: string[],
+    position: number,
+    added?: string,
+  ) {
+    const { doc, s, sources, folder, input, index } = state;
+    const names = sources.map((c) => c.name);
+    const anchor = fs.statSync(input).isFile() ? path.basename(fs.realpathSync.native(input)) : undefined;
+    if (
+      doc.isClosed ||
+      doc.isDirty ||
+      doc.getText() !== s.saved ||
+      doc.version !== version ||
+      v.window.activeTextEditor?.document !== doc
+    )
+      throw Error('結合タブの状態が変わりました。確認してから再実行してください。');
+    verifyDisk(state);
     const tabs = v.window.tabGroups.all
       .flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
@@ -802,11 +836,12 @@ export function activate(context: v.ExtensionContext) {
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
     if (v.window.activeTextEditor !== editor) return;
     lenses.fire();
-    if (!added) return;
+    if (!added) return editor;
     await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     if (v.window.activeTextEditor === editor) {
       editor.revealRange(editor.selection, v.TextEditorRevealType.InCenter);
     }
+    return editor;
   }
   async function reinterpret(uri: v.Uri, index: number) {
     const s = session(uri);

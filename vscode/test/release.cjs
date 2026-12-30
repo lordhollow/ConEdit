@@ -176,7 +176,32 @@ exports.run = async () => {
     assert.equal(await openLabel(voice, 'voice: ConEdit'), all);
     const note = path.join(voice, 'note.md');
     fs.writeFileSync(note, 'note');
-    await openLabel(note, '*.md: ConEdit');
+    const manuscript = await openLabel(note, '*.md: ConEdit');
+    const invoke = async (action, input) => {
+      const result = await v.lm.invokeTool('coneditor_' + action, { toolInvocationToken: undefined, input });
+      return JSON.parse(result.content[0].value);
+    };
+    const { revision } = await invoke('listChapters', {});
+    assert.equal((await invoke('readChapter', { revision, chapter: 'note.md' })).body, 'note');
+    assert.ok(!(await v.commands.getCommands()).includes('coneditor.testDecision'));
+    const proposal = invoke('editChapters', {
+      revision,
+      edits: [{ chapter: 'note.md', find: 'note', replacement: 'changed' }],
+    });
+    const preview = () =>
+      v.window.tabGroups.activeTabGroup.activeTab?.input?.modified?.scheme === 'conedit-proposal';
+    for (let i = 0; i < 80 && !preview(); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(preview());
+    assert.deepEqual(
+      v.workspace.textDocuments
+        .filter((d) => d.uri.scheme === 'conedit-proposal')
+        .map((d) => d.getText())
+        .sort(),
+      ['【note.md】\nchanged', '【note.md】\nnote'],
+    );
+    await v.commands.executeCommand('workbench.action.closeActiveEditor');
+    assert.equal((await proposal).approved, false);
+    assert.equal(manuscript.getText(), 'note');
   }
   await v.commands.executeCommand('workbench.action.closeAllEditors');
   fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');
