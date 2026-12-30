@@ -1,0 +1,29 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { Binder, ordered } = require('../out/core');
+const sample = () => new Binder(['😀\n\n', '', '《1.txt》'].map((body,i)=>({name:i+'.txt',body})));
+test('round trip and simultaneous edits including empty file', () => {
+    const b = sample();
+    assert.deepEqual(b.verify(b.text), b.chapters.map(c=>c.body));
+    const changes = b.spans.map(s=>({rangeOffset:s.end,rangeLength:0,text:'新'}));
+    let next = b.text;
+    for(const c of changes.slice().reverse()) next = next.slice(0,c.rangeOffset)+'新'+next.slice(c.rangeOffset);
+    assert.equal(b.change(changes,next),false);
+    assert.deepEqual(b.verify(next),['😀\n\n新','新','《1.txt》新']);
+});
+test('reject moving boundaries, even with same header count, allow undo', () => {
+    const b=sample(), original=b.text;
+    const moved=original.replace('《1.txt》\n\n','\n《1.txt》\n');
+    b.change([{rangeOffset:0,rangeLength:original.length,text:moved}],moved);
+    assert.throws(()=>b.verify(moved));
+    assert.throws(()=>b.verify(original));
+    b.change([],original);
+    assert.equal(b.verify(original).length,3);
+    assert.throws(()=>b.verify(original+' '));
+});
+test('series uses last numeric run and respects explicit ordering',()=>{
+    const files=['v_10.txt','v_2.txt','v_1.txt','v_c.txt','z_1.txt','v_0.md'];
+    assert.deepEqual(ordered(files,['V_2.txt','v_2.txt','missing'],'v_1.txt'),['v_2.txt','v_1.txt','v_10.txt']);
+    assert.equal(ordered(files,[]).length,5);
+    assert.deepEqual(ordered(['a1-1x.txt','a2-3x.txt','a1-10x.txt'],[],'a1-1x.txt'),['a1-1x.txt','a1-10x.txt']);
+});
