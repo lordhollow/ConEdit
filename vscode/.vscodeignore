@@ -1,0 +1,7 @@
+**/*
+!dist/extension.js
+!windows/Explorer.ps1
+!package.json
+!README.md
+!LICENSE
+!THIRD_PARTY_NOTICES.txt

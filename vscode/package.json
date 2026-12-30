@@ -10,7 +10,8 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onUri",
-    "onFileSystem:conedit"
+    "onFileSystem:conedit",
+    "onStartupFinished"
   ],
   "extensionKind": [
     "ui"
@@ -24,6 +25,26 @@
     }
   },
   "contributes": {
+    "languages": [
+      {
+        "id": "coneditor",
+        "aliases": [
+          "ConEditor"
+        ],
+        "extensions": [
+          ".conedit"
+        ]
+      }
+    ],
+    "configurationDefaults": {
+      "[coneditor]": {
+        "files.trimTrailingWhitespace": false,
+        "files.trimFinalNewlines": false,
+        "files.insertFinalNewline": false,
+        "editor.formatOnSave": false,
+        "files.encoding": "utf8"
+      }
+    },
     "commands": [
       {
         "command": "coneditor.open",
@@ -73,8 +94,9 @@
   "devDependencies": {
     "@types/node": "^22",
     "@types/vscode": "1.100.0",
-    "typescript": "~5.9.3",
+    "@vscode/vsce": "^3.6.0",
     "esbuild": "^0.27.0",
-    "@vscode/vsce": "^3.6.0"
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3"
   }
 }
