@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { Binder, ordered, series } from './core';
-import { readOrder } from './io';
+import { OrderFormat, orderFormat, orderSnapshot, readOrder } from './io';
 
 export function nextName(folder: string, names: string[], anchor?: string) {
   const ext = path.extname(names[0]);
@@ -103,12 +103,59 @@ function xmlBytes(names: string[]) {
   );
 }
 
+function orderBytes(names: string[], format: OrderFormat) {
+  if (format === 'xml') return xmlBytes(names);
+  if (names.some((n) => !n || /[\\/\r\n\0]/.test(n) || n === '.' || n === '..'))
+    throw Error('変換できないファイル名があります。');
+  return Buffer.from(JSON.stringify(names, null, 2) + '\n');
+}
+function replaceOrder(file: string, tmp: string, original?: Buffer) {
+  if (original) {
+    if (!orderSnapshot(file)?.equals(original)) throw Error(path.basename(file) + ' が変更されました。');
+    fs.renameSync(tmp, file);
+  } else fs.copyFileSync(tmp, file, fs.constants.COPYFILE_EXCL);
+}
+
+// Snapshot both files before the confirmation dialog. Never delete the source.
+export function prepareMigration(
+  folder: string,
+  source: OrderFormat,
+  target: OrderFormat,
+  names: string[],
+  anchor?: string,
+) {
+  const from = path.join(folder, 'order.' + source),
+    to = path.join(folder, 'order.' + target);
+  const before = orderSnapshot(from),
+    original = orderSnapshot(to);
+  if (source === target && original) throw Error('既にこの形式を使用しています。');
+  const order = readOrder(folder, source);
+  if (JSON.stringify(ordered(names, order, anchor)) !== JSON.stringify(names))
+    throw Error('章順が変更されました。開き直してください。');
+  const bytes = orderBytes(before ? order : names, target);
+  return {
+    overwrite: !!original,
+    write() {
+      const now = orderSnapshot(from);
+      if (before ? !now?.equals(before) : now) throw Error('変換元が変更されました。');
+      const tmp = path.join(folder, '.conedit-' + randomUUID() + '.tmp');
+      try {
+        fs.writeFileSync(tmp, bytes, { flag: 'wx', flush: true });
+        replaceOrder(to, tmp, original);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    },
+  };
+}
+
 export function changeOrder(
   folder: string,
   old: string[],
   next: string[],
   anchor?: string,
   added?: string,
+  format: OrderFormat = orderFormat(folder),
 ) {
   const expected = added ? [...old, added] : old;
   if (
@@ -121,11 +168,9 @@ export function changeOrder(
     const error = validateName(added, folder, path.extname(old[0]), anchor);
     if (error) throw Error(error);
   }
-  const file = path.join(folder, 'order.xml');
-  if (fs.existsSync(file) && (!fs.lstatSync(file).isFile() || fs.statSync(file).nlink !== 1))
-    throw Error('order.xml がリンクです。');
-  const original = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
-  const order = readOrder(folder);
+  const file = path.join(folder, 'order.' + format);
+  const original = orderSnapshot(file);
+  const order = readOrder(folder, format);
   const names = fs
     .readdirSync(folder, { withFileTypes: true })
     .filter((e) => e.isFile())
@@ -143,7 +188,7 @@ export function changeOrder(
         old,
         next,
       );
-      fs.writeFileSync(tmp, xmlBytes(merged), { flag: 'wx', flush: true });
+      fs.writeFileSync(tmp, orderBytes(merged, format), { flag: 'wx', flush: true });
     }
     if (target) {
       const fd = fs.openSync(target, 'wx');
@@ -154,12 +199,7 @@ export function changeOrder(
       }
     }
     if (update) {
-      if (original) {
-        if (!fs.readFileSync(file).equals(original)) throw Error('order.xml が変更されました。');
-        fs.renameSync(tmp, file);
-      } else {
-        fs.copyFileSync(tmp, file, fs.constants.COPYFILE_EXCL);
-      }
+      replaceOrder(file, tmp, original);
     }
   } catch (error) {
     if (target && created && fs.existsSync(target)) {

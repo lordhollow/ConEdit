@@ -2,12 +2,12 @@ import * as v from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
 import { Binder } from './core';
 import * as path from 'node:path';
-import { discard, inspect, load, records, recover, save, Source } from './io';
+import { orderFormat, OrderPreference, discard, inspect, load, records, recover, save, Source } from './io';
 import { decode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
 import { installNavigation } from './navigation';
-import { changeOrder, moved, nextName, selectedChapters, validateName } from './chapters';
+import { prepareMigration, changeOrder, moved, nextName, selectedChapters, validateName } from './chapters';
 
 const digest = (raw: Buffer) => createHash('sha256').update(raw).digest('hex');
 function signature(sources: Source[]) {
@@ -43,17 +43,23 @@ export function activate(context: v.ExtensionContext) {
     );
   const opened = new Map<string, Session>();
   const bookmarks = () => context.workspaceState.get<Bookmark[]>('recent', []);
+  const preference = (folder: string) =>
+    v.workspace.getConfiguration('coneditor', v.Uri.file(folder)).get<OrderPreference>('orderFormat', 'auto');
   function readGroup(input: string, forced?: Encoding) {
     const previous = bookmarks();
-    return load(input, (folder, name, raw) => {
-      if (forced) return forced;
-      const hash = digest(raw);
-      for (const b of previous) {
-        if (b.folder !== folder || !b.encodings) continue;
-        const i = b.files.findIndex(([file]) => file === name);
-        if (i >= 0) return b.files[i][1] === hash ? b.encodings[i] : undefined;
-      }
-    });
+    return load(
+      input,
+      (folder, name, raw) => {
+        if (forced) return forced;
+        const hash = digest(raw);
+        for (const b of previous) {
+          if (b.folder !== folder || !b.encodings) continue;
+          const i = b.files.findIndex(([file]) => file === name);
+          if (i >= 0) return b.files[i][1] === hash ? b.encodings[i] : undefined;
+        }
+      },
+      preference(input),
+    );
   }
   const sessionId = (folder: string, sources: Source[]) =>
     JSON.stringify([folder, ...sources.map((c) => c.name)]);
@@ -348,13 +354,14 @@ export function activate(context: v.ExtensionContext) {
   async function open(input?: v.Uri, forced?: Encoding) {
     const target = input ?? v.window.activeTextEditor?.document.uri;
     if (target?.scheme !== 'file') throw Error('ローカルの .txt、.md またはフォルダーを選択してください。');
-    const { folder, sources, index, warning } = readGroup(target.fsPath, forced);
+    const { folder, sources, index, warning, format } = readGroup(target.fsPath, forced);
     const id = sessionId(folder, sources);
     const existing = opened.get(id);
     if (existing) return focus(existing, index);
     const unsaved = sources.find((c) => dirty(path.join(folder, c.name)));
     if (unsaved) throw Error(unsaved.name + ' の未保存の変更を先に保存してください。');
-    if (warning) void v.window.showWarningMessage('order.xml に重複または存在しないファイルがあります。');
+    if (warning)
+      void v.window.showWarningMessage('order.' + format + ' に重複または存在しないファイルがあります。');
     await present(target.fsPath, folder, sources, index);
   }
   async function present(input: string, folder: string, sources: Source[], index: number) {
@@ -374,8 +381,7 @@ export function activate(context: v.ExtensionContext) {
     const doc = editor.document;
     const bodies = s.binder.verify(doc.getText());
     const pos = doc.offsetAt(editor.selection.active);
-    const index =
-      row?.book === s && row.index !== undefined ? row.index : s.binder.chapterAtRange(pos, pos);
+    const index = row?.book === s && row.index !== undefined ? row.index : s.binder.chapterAtRange(pos, pos);
     if (!s.sources[index]) throw Error('対象の章がありません。');
     return { editor, doc, s, bodies, index, sources: s.sources, folder: s.folder, input: s.input };
   }
@@ -407,6 +413,53 @@ export function activate(context: v.ExtensionContext) {
     );
   }
 
+  async function migrate() {
+    const { doc, sources, folder, input } = activeChapter();
+    if (doc.isDirty) throw Error('結合文書を保存してから変換してください。');
+    const names = sources.map((c) => c.name);
+    const source = orderFormat(folder, preference(input));
+    const exists = fs.existsSync(path.join(folder, 'order.' + source));
+    const target = exists
+      ? source === 'xml'
+        ? 'json'
+        : 'xml'
+      : await v.window.showQuickPick(['json', 'xml'] as const, { title: '現在の章順を保存する形式' });
+    if (target !== 'xml' && target !== 'json') return;
+    const anchor = fs.statSync(input).isFile() ? path.basename(input) : undefined;
+    const plan = prepareMigration(folder, source, target, names, anchor);
+    const action = plan.overwrite ? '上書き' : '作成';
+    const file = 'order.' + target;
+    const accepted = await v.window.showWarningMessage(
+      file + ' を' + action + 'しますか？',
+      {
+        modal: true,
+        detail:
+          folder +
+          '\n' +
+          (exists
+            ? 'order.' + source + ' は残ります。以降の並べ替えは優先形式だけに反映されます。'
+            : '現在の章順を記録します。'),
+      },
+      action,
+    );
+    if (!accepted) return;
+    if (
+      doc.isClosed ||
+      doc.isDirty ||
+      v.window.activeTextEditor?.document !== doc ||
+      ['xml', 'json'].some((f) => dirty(path.join(folder, 'order.' + f))) ||
+      orderFormat(folder, preference(input)) !== source ||
+      JSON.stringify(readGroup(input).sources.map((c) => c.name)) !== JSON.stringify(names)
+    )
+      throw Error('章順または編集中のファイルを確認してください。');
+    plan.write();
+    const current = orderFormat(folder, preference(input));
+    const choice = await v.window.showInformationMessage(
+      file + ' を' + action + 'しました。現在の優先形式は ' + current.toUpperCase() + ' です。',
+      '優先形式を設定',
+    );
+    if (choice) await v.commands.executeCommand('workbench.action.openSettings', 'coneditor.orderFormat');
+  }
   async function manage(
     action: 'append' | 'insert' | 'up' | 'down' | 'move',
     row?: { book?: unknown; index?: number },
@@ -459,7 +512,7 @@ export function activate(context: v.ExtensionContext) {
       doc.getText() !== s.saved ||
       doc.version !== version ||
       v.window.activeTextEditor?.document !== doc ||
-      dirty(path.join(folder, 'order.xml')) ||
+      dirty(path.join(folder, 'order.' + orderFormat(folder, preference(input)))) ||
       records(root).some((r) => r.folder === folder) ||
       sources.some((c) => dirty(path.join(folder, c.name))) ||
       JSON.stringify(signature(readGroup(input).sources)) !== JSON.stringify(signature(sources))
@@ -468,7 +521,7 @@ export function activate(context: v.ExtensionContext) {
     const tabs = v.window.tabGroups.all
       .flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
-    changeOrder(folder, names, next, anchor, added);
+    changeOrder(folder, names, next, anchor, added, orderFormat(folder, preference(input)));
     const { sources: updated } = readGroup(input);
     const editor = await present(input, folder, updated, position);
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
@@ -617,12 +670,12 @@ export function activate(context: v.ExtensionContext) {
           );
         }
       }
-      if (action === '記録を表示')
-        await v.commands.executeCommand('revealFileInOS', v.Uri.file(record.file));
+      if (action === '記録を表示') await v.commands.executeCommand('revealFileInOS', v.Uri.file(record.file));
       if (action === '現状を維持して記録を削除') discard(record);
     }
   }
   context.subscriptions.push(
+    v.commands.registerCommand('coneditor.convertOrder', migrate),
     v.commands.registerCommand('coneditor.open', (uri?: v.Uri) => open(uri)),
     v.commands.registerCommand('coneditor.saveChapter', (row) => partial(false, row)),
     v.commands.registerCommand('coneditor.saveSelection', () => partial(true)),

@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -123,6 +123,11 @@
         "command": "coneditor.move",
         "title": "ConEditor: 章の位置を指定して移動",
         "enablement": "resourceScheme == conedit"
+      },
+      {
+        "command": "coneditor.convertOrder",
+        "title": "ConEditor: 章順ファイルを変換・作成（XML / JSON）",
+        "enablement": "resourceScheme == conedit"
       }
     ],
     "menus": {
@@ -176,6 +181,11 @@
           "command": "coneditor.move",
           "when": "resourceScheme == conedit",
           "group": "2_chapters@14"
+        },
+        {
+          "command": "coneditor.convertOrder",
+          "when": "resourceScheme == conedit",
+          "group": "2_chapters@15"
         }
       ],
       "editor/title/context": [
@@ -262,7 +272,28 @@
         "key": "delete",
         "when": "editorTextFocus && resourceScheme == conedit && coneditor.atEnd"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "ConEditor",
+      "properties": {
+        "coneditor.orderFormat": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "xml",
+            "json"
+          ],
+          "default": "auto",
+          "scope": "resource",
+          "enumDescriptions": [
+            "両方あれば JSON、初めて作るときは XML",
+            "XML を優先（旧アプリ互換）",
+            "JSON を優先"
+          ],
+          "description": "章順ファイルの優先形式。片方だけならその形式を使います。切り替え後は結合タブを開き直してください。"
+        }
+      }
+    }
   },
   "scripts": {
     "build": "tsc && esbuild src/extension.ts --bundle --external:vscode --platform=node --outfile=dist/extension.js",

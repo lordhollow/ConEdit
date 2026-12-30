@@ -5,10 +5,43 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { ordered } from './core';
 import { decode, encode, Encoding, Source } from './encoding';
 export { decode, Source } from './encoding';
-export function readOrder(folder: string) {
-  const file = path.join(folder, 'order.xml');
-  if (!fs.existsSync(file)) return [];
-  const xml = fs.readFileSync(file, 'utf8');
+export type OrderFormat = 'xml' | 'json';
+export type OrderPreference = OrderFormat | 'auto';
+export function orderFormat(folder: string, preference: OrderPreference = 'auto'): OrderFormat {
+  const first = preference === 'xml' ? 'xml' : 'json';
+  const other = first === 'xml' ? 'json' : 'xml';
+  for (const format of [first, other] as const) {
+    if (fs.lstatSync(path.join(folder, 'order.' + format), { throwIfNoEntry: false })) return format;
+  }
+  return preference === 'json' ? 'json' : 'xml';
+}
+
+export function orderSnapshot(file: string) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile() || stat.nlink !== 1)
+    throw Error(path.basename(file) + ' は通常のファイルではありません。');
+  return fs.readFileSync(file);
+}
+
+export function readOrder(folder: string, format: OrderFormat = orderFormat(folder)) {
+  const raw = orderSnapshot(path.join(folder, 'order.' + format));
+  if (!raw) return [];
+  const xml = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+  if (format === 'json') {
+    let names: unknown;
+    try {
+      names = JSON.parse(xml);
+    } catch {
+      throw Error('order.json の構文を確認してください。');
+    }
+    if (
+      !Array.isArray(names) ||
+      names.some((n) => typeof n !== 'string' || !n || /[\\/\r\n\0]/.test(n) || n === '.' || n === '..')
+    )
+      throw Error('order.json はファイル名の文字列を並べた配列にしてください。');
+    return names as string[];
+  }
   if (/<!DOCTYPE/i.test(xml) || XMLValidator.validate(xml) !== true)
     throw Error('order.xml を確認してください。');
   const data = new XMLParser({
@@ -25,6 +58,7 @@ export function readOrder(folder: string) {
 export function load(
   input: string,
   hint?: (folder: string, name: string, raw: Buffer) => Encoding | undefined,
+  preference: OrderPreference = 'auto',
 ) {
   const resolved = fs.realpathSync.native(input);
   if (fs.lstatSync(input).isSymbolicLink()) throw Error('リンクは対象外です。');
@@ -34,10 +68,10 @@ export function load(
     .readdirSync(folder, { withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => e.name);
-  const order = readOrder(folder);
+  const format = orderFormat(folder, preference);
+  const order = readOrder(folder, format);
   const list = ordered(names, order, anchor);
-  if (!list.length || (anchor && !list.includes(anchor)))
-    throw Error('対象のテキストファイルがありません。');
+  if (!list.length || (anchor && !list.includes(anchor))) throw Error('対象のテキストファイルがありません。');
   const issues: string[] = [];
   const sources: Source[] = [];
   for (const name of list) {
@@ -53,7 +87,7 @@ export function load(
   const keys = order.map((n) => n.toUpperCase());
   const existing = new Set(names.map((n) => n.toUpperCase()));
   const warning = keys.length !== new Set(keys).size || keys.some((k) => !existing.has(k));
-  return { folder, sources, index: anchor ? list.indexOf(anchor) : 0, warning };
+  return { folder, sources, format, index: anchor ? list.indexOf(anchor) : 0, warning };
 }
 
 function check(file: string, expected: Buffer, dirty: (file: string) => boolean) {
