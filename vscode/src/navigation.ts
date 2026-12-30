@@ -91,16 +91,42 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   let rows: Row[] = [];
   let current = -1;
   let lastBinder: Binder | undefined;
-  // Automatic tracking must never open, reveal or select a sidebar view.
-  // Only explicit user commands below are allowed to change the focused editor.
-  const view = v.window.registerTreeDataProvider<Row>('coneditor.chapters', {
-    onDidChangeTreeData: changed.event,
-    getChildren: (parent) => (parent ? [] : rows),
-    getTreeItem: item,
+  const view = v.window.createTreeView<Row>('coneditor.chapters', {
+    treeDataProvider: {
+      onDidChangeTreeData: changed.event,
+      getChildren: (parent) => (parent ? [] : rows),
+      getParent: () => undefined,
+      getTreeItem: item,
+    },
   });
+  let timer: NodeJS.Timeout | undefined;
+  function follow() {
+    clearTimeout(timer);
+    const row = rows[current];
+    if (!row || !view.visible) return;
+    // Let the tree refresh first. Never reopen a hidden sidebar or steal focus from the editor.
+    timer = setTimeout(async () => {
+      if (
+        !view.visible ||
+        rows[current] !== row ||
+        v.window.activeTextEditor?.document.uri.toString() !== row.book.uri.toString()
+      )
+        return;
+      try {
+        await view.reveal(row, { select: true, focus: false, expand: false });
+      } catch (error) {
+        if (view.visible && rows[current] === row)
+          console.warn('ConEditor: 章一覧の追従に失敗しました', error);
+      }
+    }, 120);
+  }
+  context.subscriptions.push(view.onDidChangeVisibility(follow), { dispose: () => clearTimeout(timer) });
 
   if (context.extensionMode === v.ExtensionMode.Test) {
     context.subscriptions.push(
+      v.commands.registerCommand('coneditor.testFollow', () =>
+        view.visible ? view.selection[0]?.index : -1,
+      ),
       v.commands.registerCommand('coneditor.testChapterPreview', (index: number) => {
         const { description, tooltip } = item(rows[index]);
         return { description, tooltip };
@@ -119,6 +145,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
       current = index;
       rows = book ? book.binder.chapters.map((_, i) => ({ book, index: i, current: i === index })) : [];
       changed.fire(undefined);
+      follow();
       return;
     }
     const updates = new Set(modified);
@@ -126,6 +153,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
       updates.add(current);
       updates.add(index);
       current = index;
+      follow();
     }
     const affected: Row[] = [];
     for (const i of updates) {

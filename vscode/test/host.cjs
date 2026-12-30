@@ -313,6 +313,10 @@ exports.run = async function () {
         await new Promise((resolve) => setTimeout(resolve, 350));
         assert.equal(v.window.activeTextEditor?.document, nav.document);
       }
+      assert.equal(
+        await v.commands.executeCommand('coneditor.testFollow'),
+        sidebar === 'workbench.view.search' ? -1 : 1,
+      );
       assert.equal(nav.document.lineAt(5).text, before.slice(0, 3) + '甲乙丙' + before.slice(3));
       assert.equal(
         fs.readFileSync(chapter(2), 'utf8').split('\n')[1],
