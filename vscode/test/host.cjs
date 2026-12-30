@@ -16,6 +16,15 @@ exports.run = async function () {
   assert.ok(entry.description.endsWith(' 字  ' + opening));
   assert.ok(entry.tooltip.split('\n').includes('冒'.repeat(30) + '…'));
   assert.doesNotMatch(entry.tooltip, /続き|次の行/);
+  const previewConfig = v.workspace.getConfiguration('coneditor');
+  await previewConfig.update('chapterPreview', false, v.ConfigurationTarget.Global);
+  await previewConfig.update('tooltipLength', 3, v.ConfigurationTarget.Global);
+  assert.doesNotMatch((await preview(1)).description, /冒/);
+  assert.match((await preview(1)).tooltip, /冒冒冒…/);
+  await previewConfig.update('tooltipLength', 0, v.ConfigurationTarget.Global);
+  assert.doesNotMatch((await preview(1)).tooltip, /冒/);
+  await previewConfig.update('chapterPreview', undefined, v.ConfigurationTarget.Global);
+  await previewConfig.update('tooltipLength', undefined, v.ConfigurationTarget.Global);
   await v.commands.executeCommand('undo');
   assert.equal((await preview(1)).description, '0 字');
   assert.equal(d.getText(), s.binder.text);
@@ -137,7 +146,7 @@ exports.run = async function () {
     await assert.rejects(v.workspace.fs.writeFile(syncDoc.uri, Buffer.from(syncDoc.getText())));
     assert.equal(fs.readFileSync(syncFile(1), 'utf8'), '競合');
     assert.equal(syncDoc.getText(), '入力別の章\n手元末尾');
-    await v.commands.executeCommand('undo');
+    await v.commands.executeCommand('undo', syncDoc.uri);
     await waitFor('競合\n手元末尾');
     fs.unlinkSync(syncFile(1));
     await waitFor('手元末尾');
@@ -388,9 +397,82 @@ exports.run = async function () {
     appended.revealRange(new v.Range(last, 0, last, 0), v.TextEditorRevealType.InCenter);
     assert.equal(appended.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
     assert.ok(await appended.document.save());
+    await v.commands.executeCommand('workbench.action.closeAllEditors');
+    const folder = path.join(dir, 'draft-test');
+    fs.mkdirSync(folder);
+    const raw = (n) => path.join(folder, 'd' + n + '.txt');
+    fs.writeFileSync(raw(1), Buffer.from('93fa967b0d0a8cea', 'hex'));
+    fs.writeFileSync(raw(2), 'tail');
+    fs.writeFileSync(path.join(folder, 'other.txt'), 'other');
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(raw(1)));
+    await acceptName('append');
+    const fresh = v.window.activeTextEditor;
+    await fresh.edit((b) => b.insert(fresh.selection.active, '日本'));
+    assert.ok(await fresh.document.save());
+    assert.equal(fs.readFileSync(raw(3)).toString('hex'), '93fa967b');
+    await v.commands.executeCommand('workbench.action.closeActiveEditor');
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(raw(3)));
+    const a = v.window.activeTextEditor;
+    await a.edit((b) => b.insert(a.selection.active, '語\n'));
+    assert.ok(await a.document.save());
+    assert.equal(fs.readFileSync(raw(3)).toString('hex'), '8cea0d0a93fa967b');
+    const backupSettings = v.workspace.getConfiguration('coneditor.backup');
+    assert.equal(backupSettings.get('intervalSeconds'), 60);
+    await backupSettings.update('directory', dir, v.ConfigurationTarget.Global);
+    await backupSettings.update('intervalSeconds', 10, v.ConfigurationTarget.Global);
+    const root = path.join(dir, 'ConEditor-drafts');
+    const drafts = () =>
+      fs.existsSync(root)
+        ? fs
+            .readdirSync(root)
+            .filter((n) => n.endsWith('.json'))
+            .map((n) => JSON.parse(fs.readFileSync(path.join(root, n), 'utf8')))
+        : [];
+    await a.edit((b) => {
+      b.insert(new v.Position(0, 0), '一');
+      b.insert(new v.Position(2, 0), '二');
+    });
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(folder));
+    const b = v.window.activeTextEditor;
+    await b.edit((x) => x.insert(new v.Position(0, 0), '別'));
+    try {
+      for (let i = 0; i < 130 && drafts().length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(drafts().length, 2);
+      const saved = drafts().find((d) => d.entries.length === 2);
+      assert.ok(saved);
+      assert.equal(drafts().find((d) => d.entries.length === 1).entries[0].body, '別日本\n語');
+      await v.commands.executeCommand('undo');
+      await v.commands.executeCommand('coneditor.backupNow');
+      assert.equal(drafts().length, 1);
+      await v.window.showTextDocument(a.document);
+      await v.commands.executeCommand('undo');
+      await v.commands.executeCommand('coneditor.testRestore', saved);
+      const restored = v.window.activeTextEditor.document;
+      for (let i = 0; i < 30 && !restored.isDirty; i++) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(restored, a.document);
+      assert.ok(restored.isDirty);
+      assert.equal(fs.readFileSync(raw(2), 'utf8'), 'tail');
+      const active = v.window.activeTextEditor;
+      active.selection = new v.Selection(0, 0, 0, 0);
+      await v.commands.executeCommand('coneditor.saveChapter');
+      assert.equal(drafts().length, 1);
+      assert.deepEqual(
+        drafts()[0].entries.map((c) => c.name),
+        ['d2.txt'],
+      );
+      assert.ok(await active.document.save());
+      assert.equal(drafts().length, 0);
+      assert.equal(fs.readFileSync(raw(2), 'utf8'), '二tail');
+    } finally {
+      for (const doc of [a.document, b.document])
+        if (doc.isDirty && !doc.isClosed) {
+          await v.window.showTextDocument(doc);
+          await v.commands.executeCommand('workbench.action.files.revert');
+        }
+    }
   } finally {
     await v.commands.executeCommand('workbench.action.closeAllEditors');
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8 }).catch((e) => console.warn(e));
   }
   console.log('ConEditor host tests PASS');
 };

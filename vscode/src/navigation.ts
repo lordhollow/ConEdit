@@ -57,8 +57,13 @@ function item({ book, index, current }: Row, showPreview = true) {
     (dirty ? '● ' : '') +
     size.toLocaleString('ja-JP') +
     ' 字';
-  const preview = showPreview ? chapterPreview(book.binder.body(index)) : undefined;
-  row.description = preview?.line ? summary + '  ' + preview.line : summary;
+  const config = showPreview
+    ? v.workspace.getConfiguration('coneditor', book.folder ? v.Uri.file(book.folder) : undefined)
+    : undefined;
+  const show = config?.get('chapterPreview', true);
+  const limit = config?.get('tooltipLength', 30) ?? 0;
+  const preview = show || limit ? chapterPreview(book.binder.body(index), limit) : undefined;
+  row.description = show && preview?.line ? summary + '  ' + preview.line : summary;
   row.iconPath = current
     ? new v.ThemeIcon('arrow-right', new v.ThemeColor('textLink.foreground'))
     : new v.ThemeIcon(dirty ? 'edit' : 'file-text');
@@ -183,6 +188,13 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   context.subscriptions.push(
     view,
     changed,
+    v.workspace.onDidChangeConfiguration((e) => {
+      if (
+        e.affectsConfiguration('coneditor.chapterPreview') ||
+        e.affectsConfiguration('coneditor.tooltipLength')
+      )
+        changed.fire(undefined);
+    }),
     v.commands.registerCommand('coneditor.jump', jump),
     v.commands.registerCommand('coneditor.pickChapter', pick),
     v.commands.registerCommand('coneditor.openOriginal', original),

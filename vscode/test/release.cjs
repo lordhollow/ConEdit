@@ -73,7 +73,16 @@ exports.run = async () => {
         .sort(),
       [0, 2],
     );
+    const root = path.join(dir, 'data', 'User', 'globalStorage', ext.id, 'drafts');
+    await v.commands.executeCommand('coneditor.backupNow');
+    const drafts = () => fs.readdirSync(root).filter((name) => name.endsWith('.json'));
+    assert.equal(drafts().length, 1);
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(root, drafts()[0]), 'utf8')).entries[0].name,
+      '章1.txt',
+    );
     assert.ok(await d.save());
+    assert.equal(drafts().length, 0);
     await v.commands.executeCommand('coneditor.joinInGroup');
     await expectPanes(1);
     assert.equal(v.window.activeTextEditor.selection.active.line, 2);

@@ -34,16 +34,17 @@ export function outline(name: string, body: string): Heading[] {
 
 const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
 
-export function chapterPreview(text: string) {
+export function chapterPreview(text: string, limit = 30) {
   // Keep the full first line for VS Code's width-dependent tree ellipsis.
   const line =
     text
       .match(/\S[^\r\n\u2028\u2029]*/u)?.[0]
       .trimEnd()
       .replace(/\t+/g, ' ') ?? '';
+  if (limit <= 0) return { line, tooltip: '' };
   let count = 0;
   for (const { index } of graphemes.segment(line)) {
-    if (count++ === 30) return { line, tooltip: line.slice(0, index) + '…' };
+    if (count++ === limit) return { line, tooltip: line.slice(0, index) + '…' };
   }
   return { line, tooltip: line };
 }

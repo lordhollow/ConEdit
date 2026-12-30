@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.9.6",
+  "version": "0.10.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -172,6 +172,17 @@
         "title": "ConEditor: タブ内の上下分割を解除",
         "icon": "$(layout-panel-off)",
         "enablement": "coneditor.active && sideBySideEditorActive"
+      },
+      {
+        "command": "coneditor.backupNow",
+        "category": "ConEditor",
+        "title": "未保存の編集を今すぐバックアップ",
+        "enablement": "coneditor.active"
+      },
+      {
+        "command": "coneditor.restoreDraft",
+        "category": "ConEditor",
+        "title": "未保存のバックアップを復旧"
       }
     ],
     "menus": {
@@ -400,6 +411,40 @@
           "default": true,
           "scope": "resource",
           "description": "章見出しの直下にある先頭行を帯で強調します。帯の色は workbench.colorCustomizations の coneditor.chapterBackground と coneditor.chapterBorder で変更できます。"
+        },
+        "coneditor.chapterPreview": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "章一覧で字数の後に冒頭の1行を表示します。"
+        },
+        "coneditor.tooltipLength": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 0,
+          "maximum": 200,
+          "scope": "resource",
+          "description": "章一覧のツールチップに表示する冒頭の文字数（最大1行）。0 で本文を非表示にします。"
+        },
+        "coneditor.backup.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "未保存の編集を結合タブごとに定期的に退避します。本文は暗号化されません。"
+        },
+        "coneditor.backup.intervalSeconds": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 10,
+          "maximum": 3600,
+          "scope": "machine",
+          "description": "定期バックアップの間隔（秒）。変更があるときだけ更新します。"
+        },
+        "coneditor.backup.directory": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "バックアップ先の絶対パス。指定フォルダーの ConEditor-drafts に保存します。空欄では拡張専用領域を使用します。"
         }
       }
     },

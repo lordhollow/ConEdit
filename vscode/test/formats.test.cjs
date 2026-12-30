@@ -77,3 +77,24 @@ test('mixed sample folder including non-numbered CP932 files', { skip: !fs.exist
   assert.equal(sources.filter((s) => s.encoding === 'cp932').length, 2);
   for (const s of sources) assert.deepEqual(encode(s, s.body), s.raw);
 });
+
+test('new chapters inherit encoding, BOM and CRLF through empty and single-line saves', (t) => {
+  const { changeOrder } = require('../out/chapters');
+  for (const encoding of encodings) {
+    const folder = temp(t),
+      root = path.join(folder, 'journal');
+    const base = decode(encode(initial, '本文\n次', encoding), '文1.txt', encoding);
+    const name = '文2.txt';
+    fs.writeFileSync(path.join(folder, base.name), base.raw);
+    changeOrder(folder, [base.name], [base.name, name], base.name, name, 'xml', base);
+    const raw = fs.readFileSync(path.join(folder, name));
+    assert.deepEqual(raw, encode(base, ''));
+    const { sources } = load(folder, () => base);
+    assert.equal(sources[1].encoding, encoding);
+    assert.equal(sources[1].crlf, true);
+    save(root, folder, sources, [base.body, 'one'], clean);
+    assert.equal(sources[1].crlf, true);
+    save(root, folder, sources, [base.body, 'one\n二'], clean);
+    assert.deepEqual(fs.readFileSync(path.join(folder, name)), encode(base, 'one\n二'));
+  }
+});

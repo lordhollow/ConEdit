@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { changeLabel } from './changes';
 import { installReview } from './review';
 import { ExternalChanges } from './external';
+import { installBackup } from './backup';
 import { Binder, ordered, series } from './core';
 import * as path from 'node:path';
 import { orderFormat, OrderPreference, discard, inspect, load, records, recover, save, Source } from './io';
-import { decode, Encoding, encodings, formats } from './encoding';
+import { decode, encode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
 import { installNavigation } from './navigation';
@@ -22,6 +23,7 @@ interface Bookmark {
   files: string[][];
   folder?: string;
   encodings?: Encoding[];
+  crlf?: boolean[];
 }
 
 interface Session {
@@ -39,6 +41,7 @@ interface Session {
 
 export function activate(context: v.ExtensionContext) {
   const sessions = new Map<string, Session>();
+  const backup = installBackup(context, sessions, open);
   const navigation = installNavigation(context, sessions);
   const root = path.join(context.globalStorageUri.fsPath, 'recovery');
   const key = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
@@ -50,17 +53,21 @@ export function activate(context: v.ExtensionContext) {
   const bookmarks = () => context.workspaceState.get<Bookmark[]>('recent', []);
   const preference = (folder: string) =>
     v.workspace.getConfiguration('coneditor', v.Uri.file(folder)).get<OrderPreference>('orderFormat', 'auto');
-  function readGroup(input: string, forced?: Encoding) {
+  function readGroup(input: string, forced?: Encoding, added?: { name: string; template: Source }) {
     const previous = bookmarks();
     return load(
       input,
       (folder, name, raw) => {
         if (forced) return forced;
+        if (added?.name === name && raw.equals(encode(added.template, ''))) return added.template;
         const hash = digest(raw);
         for (const b of previous) {
           if (b.folder !== folder || !b.encodings) continue;
           const i = b.files.findIndex(([file]) => file === name);
-          if (i >= 0) return b.files[i][1] === hash ? b.encodings[i] : undefined;
+          if (i >= 0)
+            return b.files[i][1] === hash
+              ? { encoding: b.encodings[i], crlf: b.crlf?.[i] ?? false }
+              : undefined;
         }
       },
       preference(input),
@@ -78,6 +85,7 @@ export function activate(context: v.ExtensionContext) {
           folder,
           files: signature(sources),
           encodings: sources.map((c) => c.encoding),
+          crlf: sources.map((c) => c.crlf),
         },
         ...bookmarks()
           .filter((b) => b.uri !== uri.toString())
@@ -91,7 +99,10 @@ export function activate(context: v.ExtensionContext) {
       sources,
       folder,
       input,
-      remember,
+      remember: () => {
+        backup.checkpoint(s);
+        return remember();
+      },
       async save(bodies, target) {
         if (s.external?.text !== undefined) throw Error('外部変更の反映中です。もう一度保存してください。');
         const modified = sources.flatMap((source, i) =>
@@ -99,6 +110,7 @@ export function activate(context: v.ExtensionContext) {
         );
         save(root, folder, sources, bodies, dirty, undefined, target);
         if (v.window.activeTextEditor?.document.uri.toString() === uri.toString()) navigation(modified);
+        backup.checkpoint(s);
         await remember();
       },
     };
@@ -540,6 +552,7 @@ export function activate(context: v.ExtensionContext) {
     v.workspace.onDidCloseTextDocument((doc) => {
       const s = sessions.get(doc.uri.toString());
       if (!s) return;
+      backup.close(s, doc);
       s.external?.dispose();
       sessions.delete(doc.uri.toString());
       for (const [id, entry] of opened) if (entry === s) opened.delete(id);
@@ -577,7 +590,11 @@ export function activate(context: v.ExtensionContext) {
     if (target?.scheme !== 'file') throw Error('ローカルの .txt、.md またはフォルダーを選択してください。');
     const { folder, sources, index, warning, format } = readGroup(target.fsPath, forced);
     const id = sessionId(folder, sources);
-    const existing = opened.get(id);
+    const active = sessions.get(v.window.activeTextEditor?.document.uri.toString() ?? '');
+    const existing =
+      active?.folder && active.sources && sessionId(active.folder, active.sources) === id
+        ? active
+        : opened.get(id);
     if (existing) return focus(existing, index);
     const unsaved = sources.find((c) => dirty(path.join(folder, c.name)));
     if (unsaved) throw Error(unsaved.name + ' の未保存の変更を先に保存してください。');
@@ -742,8 +759,9 @@ export function activate(context: v.ExtensionContext) {
     const tabs = v.window.tabGroups.all
       .flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
-    changeOrder(folder, names, next, anchor, added, orderFormat(folder, preference(input)));
-    const { sources: updated } = readGroup(input);
+    const template = sources[index];
+    changeOrder(folder, names, next, anchor, added, orderFormat(folder, preference(input)), template);
+    const { sources: updated } = readGroup(input, undefined, added ? { name: added, template } : undefined);
     const editor = await present(input, folder, updated, position);
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
     if (v.window.activeTextEditor !== editor) return;
@@ -763,7 +781,7 @@ export function activate(context: v.ExtensionContext) {
     const choices = encodings.flatMap((id) => {
       if (formats[id].prefix !== formats[source.encoding].prefix) return [];
       try {
-        const candidate = decode(source.raw, source.name, id);
+        const candidate = decode(source.raw, source.name, id, source.crlf);
         return [
           {
             label: formats[id].label,
@@ -929,6 +947,7 @@ export function activate(context: v.ExtensionContext) {
     });
   if (context.extensionMode === v.ExtensionMode.Test) {
     context.subscriptions.push(
+      v.commands.registerCommand('coneditor.testRestore', backup.restore),
       v.commands.registerCommand(
         'coneditor.testReview',
         (name: string, action: NonNullable<Parameters<typeof reviewChanges>[2]>['action'], file?: string) => {

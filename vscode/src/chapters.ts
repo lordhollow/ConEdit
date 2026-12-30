@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { encode, Source } from './encoding';
 import { Binder, ordered, series } from './core';
 import { OrderFormat, orderFormat, orderSnapshot, readOrder, validOrderEntry } from './io';
 
@@ -155,6 +156,7 @@ export function changeOrder(
   anchor?: string,
   added?: string,
   format: OrderFormat = orderFormat(folder),
+  template?: Source,
 ) {
   const expected = added ? [...old, added] : old;
   if (
@@ -179,6 +181,7 @@ export function changeOrder(
   const update = JSON.stringify(ordered(expected, order, anchor)) !== JSON.stringify(next);
   const tmp = path.join(folder, '.conedit-' + randomUUID() + '.tmp');
   const target = added ? path.join(folder, added) : undefined;
+  const initial = target && template ? encode(template, '') : Buffer.alloc(0);
   let created: fs.BigIntStats | undefined;
   try {
     if (update) {
@@ -193,6 +196,10 @@ export function changeOrder(
       const fd = fs.openSync(target, 'wx');
       try {
         created = fs.fstatSync(fd, { bigint: true });
+        if (initial.length) {
+          fs.writeFileSync(fd, initial);
+          fs.fsyncSync(fd);
+        }
       } finally {
         fs.closeSync(fd);
       }
@@ -203,7 +210,14 @@ export function changeOrder(
   } catch (error) {
     if (target && created && fs.existsSync(target)) {
       const now = fs.lstatSync(target, { bigint: true });
-      if (now.ino === created.ino && now.dev === created.dev && now.size === 0n) fs.unlinkSync(target);
+      if (
+        now.ino === created.ino &&
+        now.dev === created.dev &&
+        now.size <= BigInt(initial.length) &&
+        now.isFile() &&
+        initial.subarray(0, Number(now.size)).equals(fs.readFileSync(target))
+      )
+        fs.unlinkSync(target);
     }
     throw error;
   } finally {

@@ -65,7 +65,11 @@ export function readOrder(folder: string, format: OrderFormat = orderFormat(fold
 
 export function load(
   input: string,
-  hint?: (folder: string, name: string, raw: Buffer) => Encoding | undefined,
+  hint?: (
+    folder: string,
+    name: string,
+    raw: Buffer,
+  ) => Encoding | Pick<Source, 'encoding' | 'crlf'> | undefined,
   preference: OrderPreference = 'auto',
   cache?: ReadonlyMap<string, Source>,
 ) {
@@ -88,7 +92,15 @@ export function load(
     try {
       const raw = fs.readFileSync(path.join(folder, name));
       const cached = cache?.get(name);
-      sources.push(cached?.raw.equals(raw) ? cached : decode(raw, name, hint?.(folder, name, raw)));
+      if (cached?.raw.equals(raw)) sources.push(cached);
+      else {
+        const formatHint = hint?.(folder, name, raw);
+        sources.push(
+          typeof formatHint === 'object'
+            ? decode(raw, name, formatHint.encoding, formatHint.crlf)
+            : decode(raw, name, formatHint),
+        );
+      }
     } catch (error) {
       issues.push(String(error));
     }
@@ -196,7 +208,7 @@ export function save(
     }
     fs.unlinkSync(journal);
     for (const j of jobs)
-      Object.assign(j.source, decode(j.bytes, j.source.name, target ?? j.source.encoding));
+      Object.assign(j.source, decode(j.bytes, j.source.name, target ?? j.source.encoding, j.source.crlf));
   } catch (error) {
     if (done)
       throw Error(

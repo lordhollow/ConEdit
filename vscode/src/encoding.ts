@@ -45,12 +45,18 @@ function detect(raw: Buffer): Encoding {
   return 'cp932';
 }
 
-export function decode(raw: Buffer, name: string, encoding = detect(raw)) {
+export function decode(raw: Buffer, name: string, encoding = detect(raw), fallbackCRLF = false) {
   const text = read(raw, encoding);
   if (text === undefined) throw Error(name + ' は文字コードを安全に判定できません。');
   if (/\r(?!\n)/.test(text) || (text.includes('\r') && /(?<!\r)\n/.test(text)))
     throw Error(name + ' の改行形式が混在、または非対応です。');
-  return { name, raw, encoding, crlf: text.includes('\r'), body: normalize(text) };
+  return {
+    name,
+    raw,
+    encoding,
+    crlf: text.includes('\n') ? text.includes('\r') : fallbackCRLF,
+    body: normalize(text),
+  };
 }
 export type Source = ReturnType<typeof decode>;
 
