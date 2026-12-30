@@ -146,3 +146,31 @@ test('voice on disposable copy', { skip: !fs.existsSync(voice) }, (t) => {
     assert.deepEqual(fs.readFileSync(file(s.name)), expected);
   }
 });
+
+test('interrupted conversion records both encodings for readable recovery', (t) => {
+  const { folder, root, file } = fixture(t);
+  fs.writeFileSync(file('章1.txt'), Buffer.from('93fa967b', 'hex'));
+  const { sources } = load(folder);
+  let count = 0;
+  assert.throws(() =>
+    save(
+      root,
+      folder,
+      sources,
+      ['日本語', 'new', 'last'],
+      clean,
+      (src, dest) => {
+        if (++count === 2) throw Error('ENOSPC');
+        fs.renameSync(src, dest);
+      },
+      'utf8',
+    ),
+  );
+  const record = records(root)[0];
+  const [item] = inspect(record);
+  assert.equal(item.originalEncoding, 'cp932');
+  assert.equal(decode(item.before, 'test', item.originalEncoding).body, '日本');
+  assert.equal(decode(item.after, 'test', item.savedEncoding).body, '日本語');
+  recover(record, clean);
+  assert.deepEqual(fs.readFileSync(file('章1.txt')), sources[0].raw);
+});

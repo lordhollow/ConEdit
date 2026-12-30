@@ -1,26 +1,30 @@
-[CmdletBinding(DefaultParameterSetName='Install')]
-param(
-    [Parameter(ParameterSetName='Remove',Mandatory)][switch]$Remove,
-    [Parameter(ParameterSetName='Open',Mandatory)][string]$FilePath,
-    [switch]$Preview
-)
+[CmdletBinding()]
+param([switch]$Remove, [switch]$Preview)
 $ErrorActionPreference = 'Stop'
-if ($FilePath) {
-    $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($FilePath)).TrimEnd('=').Replace('+','-').Replace('/','_')
-    $uri = "vscode://lordhollow.coneditor/open?$payload"
-    if ($Preview) { return $uri }
-    Start-Process -FilePath $uri
-    return
+$dir = Join-Path $env:LOCALAPPDATA 'ConEditor'
+$exe = Join-Path $dir 'ConEditorOpen.exe'
+$link = Join-Path ([Environment]::GetFolderPath('SendTo')) 'ConEditor.lnk'
+if ($Preview) { return $link }
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut($link)
+if ((Test-Path -LiteralPath $link) -and $shortcut.TargetPath -ne $exe) {
+    throw 'A different ConEditor shortcut already exists in SendTo.'
 }
-$key = 'HKCU:\Software\Classes\SystemFileAssociations\.txt\shell\LordHollow.ConEditor'
 if ($Remove) {
-    if ($Preview) { return $key }
-    if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse }
+    if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link }
+    if (Test-Path -LiteralPath $exe) { Remove-Item -LiteralPath $exe }
     return
 }
-$exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$command = '"{0}" -NoProfile -NonInteractive -WindowStyle Hidden -File "{1}" -FilePath "%1"' -f $exe,$PSCommandPath
-if ($Preview) { return $command }
-New-Item -Path "$key\command" -Force | Out-Null
-Set-Item -LiteralPath $key -Value ('ConEditor' + [char]0x3067 + [char]0x958b + [char]0x304f)
-Set-Item -LiteralPath "$key\command" -Value $command
+$compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $compiler)) { $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+$build = Join-Path $dir ([guid]::NewGuid().ToString()+'.exe')
+& $compiler /nologo /target:winexe /optimize+ "/out:$build" (Join-Path $PSScriptRoot 'ConEditorOpen.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Could not build ConEditorOpen' }
+Move-Item -LiteralPath $build -Destination $exe -Force
+$shortcut.TargetPath = $exe
+$shortcut.Arguments = ''
+$shortcut.WorkingDirectory = $dir
+$shortcut.Description = 'Open in ConEditor for VS Code'
+$shortcut.Save()
+Get-Item -LiteralPath $link

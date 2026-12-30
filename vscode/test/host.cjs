@@ -46,6 +46,7 @@ exports.run = async function () {
     for (let i = 0; i < 50 && s.binder.blocked; i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal(s.binder.blocked, false);
   }
+  await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
   // Invoke the editor's paste operation directly, without touching the system clipboard.
   async function paste(text) {
     await v.commands.executeCommand('paste', { text, pasteOnNewLine: false, multicursorText: null });
@@ -99,6 +100,7 @@ exports.run = async function () {
     path = require('node:path');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'conedit-host-'));
   try {
+    await require('./files.cjs')(dir);
     await require('./copilot.cjs')(dir);
     const syncFile = (n) => path.join(dir, '外部' + n + '.txt');
     fs.writeFileSync(syncFile(1), '先頭');
@@ -162,6 +164,9 @@ exports.run = async function () {
     await assert.rejects(v.workspace.fs.writeFile(syncDoc.uri, Buffer.from(syncDoc.getText())));
     assert.equal(fs.readFileSync(syncFile(1), 'utf8'), '競合');
     assert.equal(syncDoc.getText(), '入力別の章\n手元末尾');
+    // The deliberate write failure can give the notification focus.
+    await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    assert.equal(v.window.activeTextEditor.document, syncDoc);
     await v.commands.executeCommand('undo', syncDoc.uri);
     await waitFor('競合\n手元末尾');
     fs.unlinkSync(syncFile(1));
@@ -325,6 +330,18 @@ exports.run = async function () {
       );
       assert.ok(await nav.document.save());
     }
+    await v.commands.executeCommand('coneditor.chapters.focus');
+    await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    await v.commands.executeCommand('coneditor.jump', 0);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await v.commands.executeCommand('coneditor.testFollow'), 0);
+    await view.update('followChapter', false, v.ConfigurationTarget.Global);
+    await v.commands.executeCommand('coneditor.jump', 1);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await v.commands.executeCommand('coneditor.testFollow'), 0);
+    await view.update('followChapter', undefined, v.ConfigurationTarget.Global);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await v.commands.executeCommand('coneditor.testFollow'), 1);
     const outline = () => v.commands.executeCommand('vscode.executeDocumentSymbolProvider', nav.document.uri);
     const initial = await outline();
     assert.equal(initial.length, 2);

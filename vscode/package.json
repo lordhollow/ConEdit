@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.14.0",
+  "version": "1.0.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -384,6 +384,23 @@
         "category": "ConEditor"
       },
       {
+        "command": "coneditor.renameChapters",
+        "title": "章を一括リネーム",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
+      },
+      {
+        "command": "coneditor.deleteChapter",
+        "title": "現在の章を削除",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
+      },
+      {
+        "command": "coneditor.restoreChapters",
+        "title": "削除・一括リネームを復元",
+        "category": "ConEditor"
+      },
+      {
         "command": "coneditor.convertOrder",
         "title": "章順ファイルを変換・作成（XML / JSON）",
         "enablement": "resourceScheme == conedit",
@@ -517,6 +534,16 @@
           "group": "2_chapters@14"
         },
         {
+          "command": "coneditor.renameChapters",
+          "when": "view == coneditor.chapters",
+          "group": "2_chapters@15"
+        },
+        {
+          "command": "coneditor.deleteChapter",
+          "when": "view == coneditor.chapters",
+          "group": "2_chapters@16"
+        },
+        {
           "command": "coneditor.review",
           "when": "view == coneditor.chapters && viewItem == changed",
           "group": "inline@1"
@@ -595,6 +622,14 @@
           "group": "3_chapters@3"
         },
         {
+          "command": "coneditor.renameChapters",
+          "group": "3_chapters@5"
+        },
+        {
+          "command": "coneditor.deleteChapter",
+          "group": "3_chapters@6"
+        },
+        {
           "command": "coneditor.convertOrder",
           "group": "3_chapters@4"
         },
@@ -667,6 +702,12 @@
           "default": true,
           "scope": "resource",
           "description": "章見出しの直下にある先頭行を帯で強調します。帯の色は workbench.colorCustomizations の coneditor.chapterBackground と coneditor.chapterBorder で変更できます。"
+        },
+        "coneditor.followChapter": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "章一覧の表示中に現在の章を自動選択し、一覧をスクロールします。オフでも現在の章の矢印は表示します。"
         },
         "coneditor.chapterPreview": {
           "type": "boolean",

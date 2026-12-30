@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { ordered, SortOrder } from './core';
 import { decode, encode, Encoding, Source } from './encoding';
@@ -134,6 +134,8 @@ interface Item {
   name: string;
   before: string;
   after: string;
+  originalEncoding?: Encoding;
+  savedEncoding?: Encoding;
 }
 interface RecordData {
   folder: string;
@@ -165,6 +167,13 @@ function stage(file: string, bytes: Buffer, mode: number) {
   fs.writeFileSync(file, bytes, { flag: 'wx', mode, flush: true });
 }
 
+export function operationLock(root: string, folder: string) {
+  return path.join(
+    root,
+    'chapters',
+    createHash('sha256').update(folder.toLowerCase()).digest('hex') + '.pending',
+  );
+}
 export function save(
   root: string,
   folder: string,
@@ -184,6 +193,7 @@ export function save(
     return [{ source, file, mode, bytes }];
   });
   if (!jobs.length) return;
+  if (fs.existsSync(operationLock(root, folder))) throw Error('中断した章操作を先に復元してください。');
   if (records(root).some((r) => r.folder === folder))
     throw Error('「ConEditor: 中断した保存を確認」を実行してください。');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -194,6 +204,8 @@ export function save(
   }));
   const items = jobs.map(({ source, bytes }) => ({
     name: source.name,
+    originalEncoding: source.encoding,
+    savedEncoding: target ?? source.encoding,
     before: source.raw.toString('base64'),
     after: bytes.toString('base64'),
   }));
@@ -240,7 +252,14 @@ export function inspect(record: ReturnType<typeof records>[number]) {
     } catch {
       /* missing or inaccessible */
     }
-    return { file, before, after, state };
+    return {
+      file,
+      before,
+      after,
+      state,
+      originalEncoding: item.originalEncoding,
+      savedEncoding: item.savedEncoding,
+    };
   });
 }
 

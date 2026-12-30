@@ -64,3 +64,35 @@ test('series uses last numeric run and respects explicit ordering', () => {
     'a1-10x.txt',
   ]);
 });
+
+test('reject a drag across chapters as a batch, allow exact undo and same-content replacement', () => {
+  const b = new Binder([
+    { name: '1.txt', body: 'abc' },
+    { name: '2.txt', body: 'def' },
+  ]);
+  const original = b.text;
+  const moved = 'abefc\nd';
+  assert.equal(
+    b.edit(
+      [
+        { rangeOffset: 2, rangeLength: 3, text: '' },
+        { rangeOffset: 7, rangeLength: 0, text: 'c\nd' },
+      ],
+      () => moved,
+    ),
+    true,
+  );
+  assert.throws(() => b.verify(moved));
+  b.change([], original);
+  assert.deepEqual(b.verify(original), ['abc', 'def']);
+  assert.equal(
+    b.edit([{ rangeOffset: 2, rangeLength: 3, text: 'c\nd' }], () => original),
+    false,
+  );
+  assert.deepEqual(b.verify(original), ['abc', 'def']);
+  assert.equal(
+    b.edit([{ rangeOffset: 0, rangeLength: 7, text: '' }], () => ''),
+    true,
+  );
+  assert.throws(() => b.verify(''));
+});

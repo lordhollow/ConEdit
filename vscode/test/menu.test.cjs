@@ -20,6 +20,8 @@ test('the editor groups ConEditor commands without hiding file and review entry 
       'append',
       'insert',
       'move',
+      'renameChapters',
+      'deleteChapter',
       'convertOrder',
       'review',
       'reload',
@@ -55,7 +57,17 @@ test('chapter menus use the active book even when the selected resource is a fil
   assert.equal(view.when, 'coneditor.active');
   const items = contributes.menus['view/item/context'].filter((item) => item.when.includes(view.id));
   const ids = new Set(items.map((item) => item.command));
-  for (const action of ['append', 'insert', 'up', 'down', 'move', 'saveChapter', 'review'])
+  for (const action of [
+    'append',
+    'insert',
+    'up',
+    'down',
+    'move',
+    'renameChapters',
+    'deleteChapter',
+    'saveChapter',
+    'review',
+  ])
     assert.ok(ids.has('coneditor.' + action), action);
   for (const id of ids) {
     const command = contributes.commands.find((c) => c.command === id);

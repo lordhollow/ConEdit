@@ -104,7 +104,7 @@ function xmlBytes(names: string[]) {
   );
 }
 
-function orderBytes(names: string[], format: OrderFormat) {
+export function orderBytes(names: string[], format: OrderFormat) {
   if (!names.every(validOrderEntry)) throw Error('変換できないファイル名があります。');
   if (format === 'xml') return xmlBytes(names);
   return Buffer.from(JSON.stringify(names, null, 2) + '\n');

@@ -34,12 +34,26 @@ exports.run = async () => {
     assert.equal(d.uri.scheme, 'conedit');
     const names = fs.readdirSync(folder).sort(new Intl.Collator('ja', { numeric: true }).compare);
     const original = fs.readFileSync(path.join(folder, names[0]), 'utf8');
+    await v.commands.executeCommand('coneditor.chapters.focus');
+    await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     const times = [];
     for (let i = 0; i < 20; i++) {
       const t = now();
       assert.ok(await editor.edit((b) => b.insert(new v.Position(0, 0), '字')));
       times.push(now() - t);
     }
+    const b = now();
+    await v.commands.executeCommand('coneditor.backupNow');
+    const backupMs = Math.round(now() - b);
+    const invoke = async (name, input) => {
+      const reply = await v.lm.invokeTool('coneditor_' + name, { toolInvocationToken: undefined, input });
+      return JSON.parse(reply.content[0].value);
+    };
+    const { revision } = await invoke('listChapters', {});
+    const startSearch = now();
+    const result = await invoke('search', { revision, query: 'ConEdit-no-match-84f999b2' });
+    assert.equal(result.hits.length, 0);
+    const searchMs = Math.round(now() - startSearch);
     const t = now();
     assert.ok(await d.save());
     const save = now() - t;
@@ -52,6 +66,8 @@ exports.run = async () => {
       medianMs: Math.round((times[9] + times[10]) / 2),
       p95Ms: Math.round(times[18]),
       saveMs: Math.round(save),
+      backupMs,
+      searchMs,
       rssMiB: Math.round(process.memoryUsage().rss / 1048576),
     });
     await v.commands.executeCommand('workbench.action.closeActiveEditor');

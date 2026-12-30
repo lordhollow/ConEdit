@@ -20,6 +20,22 @@ exports.run = async () => {
     fs.writeFileSync(file('order.xml'), '<ArrayOfString><string>章1.txt</string></ArrayOfString>');
   }
   await ext.activate();
+  for (const asset of [
+    'README.md',
+    'LICENSE.txt',
+    'THIRD_PARTY_NOTICES.txt',
+    'windows/ConEditorOpen.cs',
+    'windows/Explorer.ps1',
+  ]) {
+    const files = fs.readdirSync(path.join(ext.extensionPath, path.dirname(asset)));
+    assert.ok(
+      files.some((name) => name.toLowerCase() === path.basename(asset).toLowerCase()),
+      asset,
+    );
+  }
+  const commands = await v.commands.getCommands();
+  for (const cmd of ['deleteChapter', 'renameChapters', 'restoreChapters'])
+    assert.ok(commands.includes('coneditor.' + cmd));
   assert.equal(v.workspace.workspaceFolders?.length ?? 0, 0);
   const original = v.Uri.file(file('章1.txt'));
   await v.window.showTextDocument(original, { preview: false });
@@ -65,9 +81,14 @@ exports.run = async () => {
     }
     assert.ok(d.isDirty);
     await v.commands.executeCommand('workbench.action.focusFirstSideEditor');
+    await new Promise((r) => setTimeout(r, 150));
     await v.commands.executeCommand('coneditor.jump', 0);
     assert.equal(v.window.activeTextEditor.selection.active.line, 0);
+    const firstPane = v.window.activeTextEditor;
     await v.commands.executeCommand('workbench.action.focusSecondSideEditor');
+    for (let i = 0; i < 40 && v.window.activeTextEditor === firstPane; i++)
+      await new Promise((r) => setTimeout(r, 40));
+    assert.notEqual(v.window.activeTextEditor, firstPane);
     await v.commands.executeCommand('coneditor.jump', 1);
     assert.deepEqual(
       views()

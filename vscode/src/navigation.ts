@@ -104,6 +104,12 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
     clearTimeout(timer);
     const row = rows[current];
     if (!row || !view.visible) return;
+    if (
+      !v.workspace
+        .getConfiguration('coneditor', row.book.folder ? v.Uri.file(row.book.folder) : null)
+        .get('followChapter', true)
+    )
+      return;
     // Let the tree refresh first. Never reopen a hidden sidebar or steal focus from the editor.
     timer = setTimeout(async () => {
       if (
@@ -217,6 +223,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
     view,
     changed,
     v.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('coneditor.followChapter')) follow();
       if (
         e.affectsConfiguration('coneditor.chapterPreview') ||
         e.affectsConfiguration('coneditor.tooltipLength')

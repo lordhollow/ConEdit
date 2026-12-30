@@ -3,11 +3,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { changeLabel } from './changes';
 import { installReview } from './review';
 import { ExternalChanges } from './external';
+import { ensureInactive, execute, history, numbered, prepare, restore } from './operations';
 import { installTools } from './copilot';
 import { installBackup } from './backup';
 import { Binder, ordered, series, SortOrder } from './core';
 import * as path from 'node:path';
-import { orderFormat, OrderPreference, discard, inspect, load, records, recover, save, Source } from './io';
+import {
+  operationLock,
+  orderFormat,
+  OrderPreference,
+  discard,
+  inspect,
+  load,
+  records,
+  recover,
+  save,
+  Source,
+} from './io';
 import { decode, encode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
@@ -198,7 +210,11 @@ export function activate(context: v.ExtensionContext) {
           if (v.window.activeTextEditor === editor) refresh();
         }
       },
-      () => !s.binder.blocked && s.binder.text === s.saved && !records(root).some((r) => r.folder === folder),
+      () =>
+        !s.binder.blocked &&
+        s.binder.text === s.saved &&
+        !fs.existsSync(operationLock(root, folder)) &&
+        !records(root).some((r) => r.folder === folder),
       () => updates(s),
       () => {
         void reviewChanges(s).catch((e) => v.window.showErrorMessage(String(e)));
@@ -234,7 +250,7 @@ export function activate(context: v.ExtensionContext) {
     if (!book) return;
     const { binder } = book;
     const enabled = v.workspace
-      .getConfiguration('coneditor', book.folder ? v.Uri.file(book.folder) : undefined)
+      .getConfiguration('coneditor', book.folder ? v.Uri.file(book.folder) : null)
       .get('chapterBand', true);
     const bands: v.Range[] = [];
     if (enabled && !binder.blocked) {
@@ -779,6 +795,7 @@ export function activate(context: v.ExtensionContext) {
   function verifyDisk({ s, input, folder, sources }: ChapterState) {
     if (
       s.external?.text !== undefined ||
+      fs.existsSync(operationLock(root, folder)) ||
       dirty(path.join(folder, 'order.' + orderFormat(folder, preference(input)))) ||
       records(root).some((r) => r.folder === folder) ||
       sources.some((c) => dirty(path.join(folder, c.name))) ||
@@ -843,6 +860,207 @@ export function activate(context: v.ExtensionContext) {
     }
     return editor;
   }
+  const operations = path.join(root, 'chapters');
+  const occupied = (file: string) =>
+    dirty(file) ||
+    v.workspace.textDocuments.some((d) => {
+      const session = sessions.get(d.uri.toString());
+      return d.isDirty && session?.folder === path.dirname(file);
+    });
+  async function changeFiles(
+    rename: boolean,
+    row?: { book?: unknown; index?: number },
+    test?: { pattern?: string; accept: boolean },
+  ) {
+    const state = activeChapter(row);
+    const { doc, folder, sources, index, input, s } = state;
+    const version = doc.version;
+    if (doc.isDirty) throw Error('章の削除・一括リネームの前に結合タブを保存してください。');
+    if (!rename && sources.length === 1) throw Error('最後の1章は削除できません。');
+    const anchor = fs.statSync(input).isFile() ? path.basename(input) : undefined;
+    const ext = path.extname(sources[index].name);
+    const [prefix, suffix] = series(anchor ?? sources[index].name) ?? ['chapter_', ext];
+    const pattern = rename
+      ? (test?.pattern ??
+        (await v.window.showInputBox({
+          title: '結合タブの全章を現在の章順でリネーム',
+          prompt: '開始番号と桁数を {001} のように指定してください。拡張子は維持します。',
+          value: prefix + '{001}' + suffix,
+          validateInput: (value) => {
+            try {
+              numbered(value, sources.length, ext);
+            } catch (e) {
+              return String(e);
+            }
+          },
+        })))
+      : undefined;
+    if (rename && !pattern) return;
+    const fmt = orderFormat(folder, preference(input)),
+      sort = sortOrder(input);
+    const { operation, names, target } = prepare(folder, sources, index, pattern, anchor, fmt, sort);
+    const list = rename ? sources.map((source, i) => source.name + ' → ' + names[i]) : [sources[index].name];
+    if (!test && rename) {
+      const items = [
+        { label: '変更内容を確認して次へ', description: sources.length + ' 章' },
+        ...list.map((label) => ({ label })),
+      ];
+      if (
+        (await v.window.showQuickPick(items, {
+          title: '一括リネームのプレビュー（実行するには先頭を選択）',
+        })) !== items[0]
+      )
+        return;
+    }
+    const action = rename ? '一括リネーム' : '章を削除';
+    const orders = operation.items.filter((i) => /^order\.(xml|json)$/.test(i.name)).map((i) => i.name);
+    const detail = [
+      folder,
+      ...list.slice(0, 6),
+      ...(list.length > 6 ? ['ほか ' + (list.length - 6) + ' 章'] : []),
+      ...(orders.length ? ['章順の更新  ' + orders.join('、')] : []),
+      '復元用の原稿を拡張専用領域に保存します。',
+    ].join('\n');
+    if (
+      !(test
+        ? test.accept
+        : await v.window.showWarningMessage(action + 'しますか？', { modal: true, detail }, action))
+    )
+      return;
+    if (
+      doc.isClosed ||
+      doc.isDirty ||
+      doc.version !== version ||
+      doc.getText() !== s.saved ||
+      s.sources !== sources ||
+      v.window.activeTextEditor?.document !== doc ||
+      orderFormat(folder, preference(input)) !== fmt ||
+      sortOrder(input) !== sort
+    )
+      throw Error('結合タブの状態が変わりました。');
+    verifyDisk(state);
+    const latest = prepare(folder, sources, index, pattern, anchor, fmt, sort);
+    if (JSON.stringify(latest.operation.items) !== JSON.stringify(operation.items))
+      throw Error('元ファイルが変わりました。');
+    const tabs = v.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
+    execute(operations, operation, occupied);
+    const next = target ? path.join(folder, target) : folder;
+    const hints = new Map(names.map((name, i) => [name, sources[rename || i < index ? i : i + 1]]));
+    const updated = load(
+      next,
+      (_folder, name, raw) => {
+        const source = hints.get(name);
+        return source?.raw.equals(raw) ? source : undefined;
+      },
+      preference(next),
+      undefined,
+      sortOrder(next),
+    ).sources;
+    await present(next, folder, updated, Math.min(index, updated.length - 1));
+    for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
+    v.window.setStatusBarMessage(
+      'ConEditor: ' + action + 'しました。「削除・一括リネームを復元」から戻せます。',
+      7000,
+    );
+  }
+  async function restoreFiles(test = false) {
+    const choices = history(operations).map((r) => ({
+      label: (r.pending ? '中断  ' : '') + r.op.label,
+      description: new Date(r.op.time).toLocaleString('ja-JP'),
+      detail: r.op.folder,
+      r,
+    }));
+    if (!choices.length) {
+      void v.window.showInformationMessage('章操作の記録はありません。');
+      return;
+    }
+    const selected = test
+      ? choices[0]
+      : await v.window.showQuickPick(choices, { title: '削除・一括リネームを復元' });
+    if (!selected) return;
+    const { r } = selected;
+    const restoreLabel = '操作前に戻す',
+      remove = '復元記録を削除',
+      copy = '別フォルダーに取り出す';
+    const action = test
+      ? restoreLabel
+      : await v.window.showQuickPick([restoreLabel, copy, remove], { title: selected.label });
+    if (!action) return;
+    if (action === copy) {
+      const dir = (
+        await v.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false })
+      )?.[0];
+      if (dir?.scheme !== 'file') return;
+      const output = path.join(dir.fsPath, 'ConEditor-' + randomUUID());
+      fs.mkdirSync(output);
+      for (const item of r.op.items)
+        if (item.before !== null)
+          fs.writeFileSync(path.join(output, item.name), Buffer.from(item.before, 'base64'), { flag: 'wx' });
+      void v.window.showInformationMessage('変更対象の元ファイルを取り出しました。' + output);
+      return;
+    }
+    if (
+      !test &&
+      !(await v.window.showWarningMessage(
+        action + ' 続行しますか？',
+        {
+          modal: true,
+          detail:
+            selected.label +
+            '\n' +
+            r.op.folder +
+            '\n' +
+            (action === remove
+              ? '原稿を変更せず、復元記録を完全に削除します。'
+              : '操作後の変更がある場合は停止します。'),
+        },
+        action,
+      ))
+    )
+      return;
+    if (action === remove) {
+      ensureInactive(r);
+      if (fs.readFileSync(r.file, 'utf8') !== JSON.stringify(r.op)) throw Error('記録が変更されました。');
+      fs.unlinkSync(r.file);
+      return;
+    }
+    if (records(root).some((j) => j.folder === r.op.folder)) throw Error('中断した保存を確認してください。');
+    const doc = v.window.activeTextEditor?.document;
+    const book = doc && sessions.get(doc.uri.toString());
+    const { folder, original, target } = r.op;
+    const reopen = book?.input && key(book.input) === key(target ? path.join(folder, target) : folder);
+    const tabs = reopen
+      ? v.window.tabGroups.all
+          .flatMap((g) => g.tabs)
+          .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === doc?.uri.toString())
+      : [];
+    restore(r, occupied);
+    if (reopen) {
+      const input = original ? path.join(folder, original) : folder;
+      const group = readGroup(input);
+      await present(input, folder, group.sources, group.index);
+      for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
+    }
+    v.window.setStatusBarMessage('ConEditor: 章操作を復元しました。', 5000);
+  }
+  context.subscriptions.push(
+    v.commands.registerCommand('coneditor.deleteChapter', (row) => changeFiles(false, row)),
+    v.commands.registerCommand('coneditor.renameChapters', (row) => changeFiles(true, row)),
+    v.commands.registerCommand('coneditor.restoreChapters', () => restoreFiles()),
+  );
+  if (context.extensionMode === v.ExtensionMode.Test)
+    context.subscriptions.push(
+      v.commands.registerCommand('coneditor.testFiles', (pattern: string | undefined, accept: boolean) =>
+        changeFiles(!!pattern, undefined, { pattern, accept }),
+      ),
+      v.commands.registerCommand('coneditor.testRestoreFiles', () => restoreFiles(true)),
+    );
+  if (fs.existsSync(operations) && fs.readdirSync(operations).some((n) => n.endsWith('.pending')))
+    void v.window.showWarningMessage('中断した章操作があります。', '確認').then((a) => {
+      if (a) return restoreFiles();
+    });
   async function reinterpret(uri: v.Uri, index: number) {
     const s = session(uri);
     const doc = v.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
@@ -970,8 +1188,12 @@ export function activate(context: v.ExtensionContext) {
           jobs.map((job) => ({ label: path.basename(job.file), description: job.state, job })),
         );
         if (entry) {
-          const before = await v.workspace.openTextDocument({ content: entry.job.before.toString('utf8') });
-          const after = await v.workspace.openTextDocument({ content: entry.job.after.toString('utf8') });
+          const before = await v.workspace.openTextDocument({
+            content: decode(entry.job.before, entry.label, entry.job.originalEncoding).body,
+          });
+          const after = await v.workspace.openTextDocument({
+            content: decode(entry.job.after, entry.label, entry.job.savedEncoding).body,
+          });
           await v.commands.executeCommand(
             'vscode.diff',
             before.uri,
@@ -1000,7 +1222,11 @@ export function activate(context: v.ExtensionContext) {
       async handleUri(uri) {
         if (uri.path !== '/open' || !/^[a-zA-Z0-9_-]+$/.test(uri.query)) return;
         const file = Buffer.from(uri.query, 'base64url').toString('utf8');
-        if (!/^[a-z]:\\[^\r\n\0]+\.txt$/i.test(file)) return;
+        if (
+          !/^[a-z]:\\[^:\r\n\0]+$/i.test(file) ||
+          (!/\.(txt|md)$/i.test(file) && !fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory())
+        )
+          return;
         if (
           await v.window.showInformationMessage(
             'ConEditorで開きますか？',
