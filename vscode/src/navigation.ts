@@ -13,6 +13,7 @@ interface Book {
 interface Row {
   book: Book;
   index: number;
+  current: boolean;
 }
 
 function symbols(document: v.TextDocument, book: Book) {
@@ -42,15 +43,17 @@ function symbols(document: v.TextDocument, book: Book) {
   });
 }
 
-function item({ book, index }: Row) {
+function item({ book, index, current }: Row) {
   const source = book.sources?.[index];
   const { name, size, dirty } = chapterInfo(book.binder, index, source?.crlf ?? false);
   const row = new v.TreeItem(name);
   row.id = book.uri.toString() + '#' + index;
   row.description = (dirty ? '● ' : '') + size.toLocaleString('ja-JP') + ' 字';
-  row.iconPath = new v.ThemeIcon(dirty ? 'edit' : 'file-text');
+  row.iconPath = current
+    ? new v.ThemeIcon('arrow-right', new v.ThemeColor('textLink.foreground'))
+    : new v.ThemeIcon(dirty ? 'edit' : 'file-text');
   row.tooltip = [
-    name,
+    current ? name + '（現在の章）' : name,
     dirty ? '未保存' : '保存済み',
     row.description,
     ...(source
@@ -62,39 +65,44 @@ function item({ book, index }: Row) {
 }
 
 export function installNavigation(context: v.ExtensionContext, books: ReadonlyMap<string, Book>) {
-  const changed = new v.EventEmitter<void>();
+  const changed = new v.EventEmitter<Row[] | undefined>();
   let rows: Row[] = [];
   let current = -1;
-  let pendingReveal: Thenable<void> = Promise.resolve();
-  const view = v.window.createTreeView<Row>('coneditor.chapters', {
-    treeDataProvider: {
-      onDidChangeTreeData: changed.event,
-      getChildren: (parent) => (parent ? [] : rows),
-      getTreeItem: item,
-      getParent: () => undefined,
-    },
-    showCollapseAll: false,
+  // Automatic tracking must never open, reveal or select a sidebar view.
+  // Only explicit user commands below are allowed to change the focused editor.
+  const view = v.window.registerTreeDataProvider<Row>('coneditor.chapters', {
+    onDidChangeTreeData: changed.event,
+    getChildren: (parent) => (parent ? [] : rows),
+    getTreeItem: item,
   });
 
-  function reveal() {
-    const row = rows[current];
-    if (view.visible && row)
-      pendingReveal = view.reveal(row, { select: true, focus: false }).then(undefined, () => {});
-  }
-  function update(redraw = false) {
+  function update(modified: readonly number[] = []) {
     const editor = v.window.activeTextEditor;
     const book = editor && books.get(editor.document.uri.toString());
-    const active = book && !book.binder.blocked ? book : undefined;
-    const switched = active !== rows[0]?.book;
-    if (switched) rows = active ? active.binder.chapters.map((_, index) => ({ book: active, index })) : [];
-    if (switched || redraw) changed.fire();
     const offset = editor?.document.offsetAt(editor.selection.active);
-    const index = active && offset !== undefined ? active.binder.chapterAtRange(offset, offset) : -1;
-    if (switched || current !== index) {
+    const index =
+      book && !book.binder.blocked && offset !== undefined
+        ? book.binder.chapterAtRange(offset, offset)
+        : -1;
+    if (book !== rows[0]?.book) {
       current = index;
-      reveal();
+      rows = book ? book.binder.chapters.map((_, i) => ({ book, index: i, current: i === index })) : [];
+      changed.fire(undefined);
+      return;
     }
-    return pendingReveal;
+    const updates = new Set(modified);
+    if (current !== index) {
+      updates.add(current);
+      updates.add(index);
+      current = index;
+    }
+    const affected: Row[] = [];
+    for (const i of updates) {
+      if (!rows[i]) continue;
+      rows[i].current = i === current;
+      affected.push(rows[i]);
+    }
+    if (affected.length) changed.fire(affected);
   }
   async function jump(index: number, uri?: v.Uri) {
     const editor = v.window.activeTextEditor;
@@ -149,7 +157,6 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   context.subscriptions.push(
     view,
     changed,
-    view.onDidChangeVisibility(reveal),
     v.commands.registerCommand('coneditor.jump', jump),
     v.commands.registerCommand('coneditor.pickChapter', pick),
     v.commands.registerCommand('coneditor.openOriginal', original),

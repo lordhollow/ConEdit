@@ -131,6 +131,27 @@ exports.run = async function () {
     const nav = v.window.activeTextEditor;
     await v.commands.executeCommand('coneditor.chapters.focus');
     await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    // Exercise separate editor input events across the tree refresh interval,
+    // including a save while the primary sidebar was last used for Search.
+    for (const sidebar of ['coneditor.chapters.focus', 'workbench.view.search']) {
+      await v.commands.executeCommand(sidebar);
+      await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+      await v.commands.executeCommand('coneditor.jump', 1);
+      nav.selection = new v.Selection(5, 3, 5, 3);
+      const before = nav.document.lineAt(5).text;
+      for (const text of ['甲', '乙', '丙']) {
+        await v.commands.executeCommand('type', { text });
+        if (text === '乙') await v.commands.executeCommand('workbench.action.files.save');
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        assert.equal(v.window.activeTextEditor?.document, nav.document);
+      }
+      assert.equal(nav.document.lineAt(5).text, before.slice(0, 3) + '甲乙丙' + before.slice(3));
+      assert.equal(
+        fs.readFileSync(chapter(2), 'utf8').split('\n')[1],
+        before.slice(0, 3) + '甲乙' + before.slice(3),
+      );
+      assert.ok(await nav.document.save());
+    }
     const outline = () =>
       v.commands.executeCommand('vscode.executeDocumentSymbolProvider', nav.document.uri);
     const initial = await outline();

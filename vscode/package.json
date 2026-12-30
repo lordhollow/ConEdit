@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -30,7 +30,7 @@
         {
           "id": "coneditor.chapters",
           "name": "ConEditor 章一覧",
-          "when": "resourceScheme == conedit"
+          "when": "coneditor.active"
         }
       ]
     },

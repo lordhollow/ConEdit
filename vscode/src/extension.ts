@@ -81,8 +81,11 @@ export function activate(context: v.ExtensionContext) {
       folder,
       input,
       async save(bodies, target) {
+        const modified = sources.flatMap((source, i) =>
+          source.body !== bodies[i] || (target && source.encoding !== target) ? [i] : [],
+        );
         save(root, folder, sources, bodies, dirty, undefined, target);
-        navigation(true);
+        if (v.window.activeTextEditor?.document.uri.toString() === uri.toString()) navigation(modified);
         await remember();
       },
     };
@@ -127,17 +130,16 @@ export function activate(context: v.ExtensionContext) {
   const status = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 20);
   status.command = 'coneditor.pickChapter';
   status.tooltip = '章へ移動';
-  function refresh(redraw = false) {
-    navigation(redraw);
-    status.hide();
+  let active = false;
+  function refresh(modified: readonly number[] = []) {
+    navigation(modified);
+    const editor = v.window.activeTextEditor;
+    const s = editor && sessions.get(editor.document.uri.toString());
     let start = false,
       end = false,
       crosses = false;
-    for (const editor of v.window.visibleTextEditors) {
-      const s = sessions.get(editor.document.uri.toString());
-      if (!s) continue;
+    if (editor && s) {
       const { spans, chapters, blocked } = s.binder;
-      if (editor !== v.window.activeTextEditor) continue;
       const pos = editor.document.offsetAt(editor.selection.active);
       const index = s.binder.chapterAtRange(pos, pos);
       for (const selection of editor.selections) {
@@ -148,7 +150,7 @@ export function activate(context: v.ExtensionContext) {
         start ||= !blocked && (!span || (selection.isEmpty && from === span.start));
         end ||= !blocked && (!span || (selection.isEmpty && to === span.end));
       }
-      status.text =
+      const label =
         blocked || index < 0
           ? '$(warning) 境界エラー・保存停止'
           : '$(files) ' +
@@ -159,7 +161,13 @@ export function activate(context: v.ExtensionContext) {
             chapters.length +
             '  行 ' +
             (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1);
-      status.show();
+      if (label !== status.text) status.text = label;
+    }
+    if (active !== !!s) {
+      active = !!s;
+      if (active) status.show();
+      else status.hide();
+      void v.commands.executeCommand('setContext', 'coneditor.active', active);
     }
     if (start !== atStart)
       void v.commands.executeCommand('setContext', 'coneditor.atStart', (atStart = start));
@@ -260,7 +268,11 @@ export function activate(context: v.ExtensionContext) {
     ),
     v.workspace.onDidChangeTextDocument(async ({ document, contentChanges, reason }) => {
       const s = sessions.get(document.uri.toString());
-      if (!s) return;
+      if (!s || !contentChanges.length) return;
+      // Change offsets refer to the old document, before any line movements.
+      const modified = contentChanges.map((c) =>
+        s.binder.chapterAtRange(c.rangeOffset, c.rangeOffset + c.rangeLength),
+      );
       const blocked = s.binder.blocked;
       if (s.binder.change(contentChanges, document.getText()) && !blocked) {
         const crossing = contentChanges.some(
@@ -288,7 +300,7 @@ export function activate(context: v.ExtensionContext) {
           );
       }
       for (const editor of v.window.visibleTextEditors) if (editor.document === document) markEmpty(editor);
-      refresh(true);
+      if (v.window.activeTextEditor?.document === document) refresh(modified);
     }),
     v.workspace.onDidOpenTextDocument((doc) => {
       const s = sessions.get(doc.uri.toString());
@@ -460,14 +472,9 @@ export function activate(context: v.ExtensionContext) {
     const { sources: updated } = readGroup(input);
     const editor = await present(input, folder, updated, position);
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);
-    // Wait for the tree selection and old tab closure before focusing the editor.
-    // A find widget can be carried over when VS Code reuses the editor group.
-    await navigation();
     if (v.window.activeTextEditor !== editor) return;
     lenses.fire();
     if (!added) return;
-    await v.commands.executeCommand('closeFindWidget');
-    if (v.window.activeTextEditor !== editor) return;
     await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     if (v.window.activeTextEditor === editor) {
       editor.revealRange(editor.selection, v.TextEditorRevealType.InCenter);
