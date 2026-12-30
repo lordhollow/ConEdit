@@ -77,9 +77,17 @@ export function activate(context: v.ExtensionContext) {
       sortOrder(input),
     );
   }
-  const sessionId = (folder: string, sources: Source[]) =>
-    JSON.stringify([folder, ...sources.map((c) => c.name)]);
+  function tabTitle(input: string, folder: string) {
+    if (fs.statSync(input).isDirectory())
+      return (path.basename(folder) || path.parse(folder).root.replace(/[\\/]/g, '') || '/') + ': ConEdit';
+    const name = path.basename(input);
+    const pattern = series(name)?.join('*') ?? '*' + path.extname(name);
+    return pattern + ': ConEdit';
+  }
+  const sessionId = (folder: string, sources: Source[], title: string) =>
+    JSON.stringify([folder, title, ...sources.map((c) => c.name)]);
   function bind(uri: v.Uri, input: string, folder: string, sources: Source[]) {
+    const title = path.posix.basename(uri.path);
     const binder = new Binder(sources);
     const remember = () =>
       context.workspaceState.update('recent', [
@@ -119,7 +127,7 @@ export function activate(context: v.ExtensionContext) {
       },
     };
     sessions.set(uri.toString(), s);
-    opened.set(sessionId(folder, sources), s);
+    opened.set(sessionId(folder, sources, title), s);
     s.external = new ExternalChanges(
       folder,
       uri,
@@ -167,7 +175,7 @@ export function activate(context: v.ExtensionContext) {
         events.fire([{ type: v.FileChangeType.Changed, uri }]);
       },
       (next, updated) => {
-        const oldId = sessionId(folder, sources);
+        const oldId = sessionId(folder, sources, title);
         if (opened.get(oldId) === s) opened.delete(oldId);
         if (
           key(path.dirname(input)) === key(folder) &&
@@ -178,7 +186,7 @@ export function activate(context: v.ExtensionContext) {
           input = s.input = replacement ? path.join(folder, replacement.name) : folder;
         }
         sources.splice(0, sources.length, ...updated);
-        opened.set(sessionId(folder, sources), s);
+        opened.set(sessionId(folder, sources, title), s);
         s.binder = next;
         s.saved = next.text;
         void remember();
@@ -599,10 +607,13 @@ export function activate(context: v.ExtensionContext) {
     const target = input ?? v.window.activeTextEditor?.document.uri;
     if (target?.scheme !== 'file') throw Error('ローカルの .txt、.md またはフォルダーを選択してください。');
     const { folder, sources, index, warning, format } = readGroup(target.fsPath, forced);
-    const id = sessionId(folder, sources);
+    const title = tabTitle(target.fsPath, folder);
+    const id = sessionId(folder, sources, title);
     const active = sessions.get(v.window.activeTextEditor?.document.uri.toString() ?? '');
     const existing =
-      active?.folder && active.sources && sessionId(active.folder, active.sources) === id
+      active?.folder &&
+      active.sources &&
+      sessionId(active.folder, active.sources, path.posix.basename(active.uri.path)) === id
         ? active
         : opened.get(id);
     if (existing) return focus(existing, index);
@@ -610,12 +621,18 @@ export function activate(context: v.ExtensionContext) {
     if (unsaved) throw Error(unsaved.name + ' の未保存の変更を先に保存してください。');
     if (warning)
       void v.window.showWarningMessage('order.' + format + ' に重複または存在しないファイルがあります。');
-    await present(target.fsPath, folder, sources, index);
+    await present(target.fsPath, folder, sources, index, title);
   }
-  async function present(input: string, folder: string, sources: Source[], index: number) {
+  async function present(
+    input: string,
+    folder: string,
+    sources: Source[],
+    index: number,
+    title = tabTitle(input, folder),
+  ) {
     const uri = v.Uri.from({
       scheme: 'conedit',
-      path: '/' + randomUUID() + '/ConEditor - ' + path.basename(folder) + '.conedit',
+      path: '/' + randomUUID() + '/' + title,
     });
     const { s, remember } = bind(uri, input, folder, sources);
     await remember();

@@ -244,6 +244,7 @@ exports.run = async function () {
     await v.commands.executeCommand('coneditor.open');
     const e = v.window.activeTextEditor;
     assert.equal(e.document.uri.scheme, 'conedit');
+    assert.equal(v.window.tabGroups.activeTabGroup.activeTab.label, '本文*.txt: ConEdit');
     assert.equal(e.document.languageId, 'coneditor');
     assert.equal(e.selection.active.line, 2);
     assert.equal(e.document.lineAt(4).text, '章10');
@@ -420,7 +421,10 @@ exports.run = async function () {
     fs.writeFileSync(raw(2), 'tail');
     fs.writeFileSync(path.join(folder, 'other.txt'), 'other');
     await v.commands.executeCommand('coneditor.open', v.Uri.file(raw(1)));
+    const tabName = () => v.window.tabGroups.activeTabGroup.activeTab.label;
+    assert.equal(tabName(), 'd*.txt: ConEdit');
     await acceptName('append');
+    assert.equal(tabName(), 'd*.txt: ConEdit');
     const fresh = v.window.activeTextEditor;
     await fresh.edit((b) => b.insert(fresh.selection.active, '日本'));
     assert.ok(await fresh.document.save());
@@ -448,6 +452,7 @@ exports.run = async function () {
       b.insert(new v.Position(2, 0), '二');
     });
     await v.commands.executeCommand('coneditor.open', v.Uri.file(folder));
+    assert.equal(tabName(), 'draft-test: ConEdit');
     const b = v.window.activeTextEditor;
     await b.edit((x) => x.insert(new v.Position(0, 0), '別'));
     try {

@@ -27,6 +27,8 @@ exports.run = async () => {
   const editor = v.window.activeTextEditor,
     d = editor.document;
   assert.equal(d.uri.scheme, 'conedit');
+  assert.equal(v.window.tabGroups.activeTabGroup.activeTab.label, '章*.txt: ConEdit');
+  assert.equal(d.languageId, 'coneditor');
   assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
   const tabs = v.window.tabGroups.activeTabGroup.tabs.length;
   const views = () => v.window.visibleTextEditors.filter((e) => e.document === d);
@@ -154,6 +156,27 @@ exports.run = async () => {
         ),
       );
     }
+  }
+  if (second) {
+    const voice = path.join(dir, 'voice');
+    fs.mkdirSync(voice);
+    const chapter = (n) => path.join(voice, 'v_' + n + '.txt');
+    for (const i of [9, 10]) fs.writeFileSync(chapter(i), String(i));
+    const openLabel = async (input, expected) => {
+      await v.commands.executeCommand('coneditor.open', v.Uri.file(input));
+      assert.equal(v.window.tabGroups.activeTabGroup.activeTab.label, expected);
+      const doc = v.window.activeTextEditor.document;
+      assert.equal(doc.languageId, 'coneditor');
+      return doc;
+    };
+    const series = await openLabel(chapter(9), 'v_*.txt: ConEdit');
+    const all = await openLabel(voice, 'voice: ConEdit');
+    assert.notEqual(all, series);
+    assert.equal(await openLabel(chapter(10), 'v_*.txt: ConEdit'), series);
+    assert.equal(await openLabel(voice, 'voice: ConEdit'), all);
+    const note = path.join(voice, 'note.md');
+    fs.writeFileSync(note, 'note');
+    await openLabel(note, '*.md: ConEdit');
   }
   await v.commands.executeCommand('workbench.action.closeAllEditors');
   fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');

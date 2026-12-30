@@ -1,6 +1,6 @@
 # ConEditor for VS Code 開発ロードマップ
 
-Windows 向けの v0.10.1 を実装済み。[使い方と復旧手順](vscode/README.md) を参照。旧 Windows 版は変更せず、TypeScript 製の拡張を `vscode/` に追加した。
+Windows 向けの v0.10.2 を実装済み。[使い方と復旧手順](vscode/README.md) を参照。旧 Windows 版は変更せず、TypeScript 製の拡張を `vscode/` に追加した。
 
 ## 今後の計画（Copilot 連携）
 
@@ -10,6 +10,10 @@ Windows 向けの v0.10.1 を実装済み。[使い方と復旧手順](vscode/RE
 | v0.12 | 章単位の編集、横断置換、Undo、競合検出 |
 | v0.13 | 章追加・挿入・移動・分割 |
 | v0.14 | AI による変更の差分確認・一括承認 |
+
+## v0.10.2 結合タブの表示名
+
+- 開いた連番ファイルのパターンまたはフォルダー名に `: ConEdit` を付けて表示する。
 
 ## v0.10.1 連番の並び順
 
