@@ -274,7 +274,7 @@ export function activate(context: v.ExtensionContext) {
         s.binder.chapterAtRange(c.rangeOffset, c.rangeOffset + c.rangeLength),
       );
       const blocked = s.binder.blocked;
-      if (s.binder.change(contentChanges, document.getText()) && !blocked) {
+      if (s.binder.edit(contentChanges, () => document.getText()) && !blocked) {
         const crossing = contentChanges.some(
           (c) =>
             c.rangeLength > 0 && s.binder.chapterAtRange(c.rangeOffset, c.rangeOffset + c.rangeLength) < 0,

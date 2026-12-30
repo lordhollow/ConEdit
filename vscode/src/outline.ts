@@ -33,8 +33,7 @@ export function outline(name: string, body: string): Heading[] {
 }
 
 export function chapterInfo(binder: Binder, index: number, crlf: boolean) {
-  const { start, end } = binder.spans[index];
-  const text = binder.text.slice(start, end);
+  const text = binder.body(index);
   const chapter = binder.chapters[index];
   // Match the legacy .NET String.Length including on-disk CRLF pairs.
   const size = text.length + (crlf ? (text.match(/\n/g)?.length ?? 0) : 0);

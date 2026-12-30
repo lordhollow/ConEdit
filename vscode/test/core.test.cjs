@@ -16,7 +16,11 @@ test('round trip and simultaneous edits including empty file', () => {
     b.verify(b.text),
     b.chapters.map((c) => c.body),
   );
-  const changes = b.spans.map((s) => ({ rangeOffset: s.end, rangeLength: 0, text: '新' }));
+  const changes = b.spans.map((s) => ({
+    rangeOffset: s.end,
+    rangeLength: 0,
+    text: '新',
+  }));
   let next = b.text;
   for (const c of changes.slice().reverse())
     next = next.slice(0, c.rangeOffset) + '新' + next.slice(c.rangeOffset);
@@ -33,6 +37,19 @@ test('reject moving boundaries, even with same header count, allow undo', () => 
   b.change([], original);
   assert.equal(b.verify(original).length, 3);
   assert.throws(() => b.verify(original + ' '));
+});
+test('single edits update offsets without reading the full document and still verify before saving', () => {
+  const b = sample();
+  const initial = b.text;
+  const offset = b.spans[1].start;
+  const edit = (rangeLength, text) =>
+    b.edit([{ rangeOffset: offset, rangeLength, text }], () => assert.fail());
+  edit(0, '猫\n🐈');
+  assert.equal(b.spans[2].start, offset + 5);
+  assert.equal(b.verify(initial.slice(0, offset) + '猫\n🐈' + initial.slice(offset))[1], '猫\n🐈');
+  assert.throws(() => b.verify(initial));
+  edit(4, '');
+  assert.equal(b.verify(initial)[1], '');
 });
 test('series uses last numeric run and respects explicit ordering', () => {
   const files = ['v_10.txt', 'v_2.txt', 'v_1.txt', 'v_c.txt', 'z_1.txt', 'v_0.md'];

@@ -36,14 +36,24 @@ export function ordered(names: string[], specified: string[], anchor?: string) {
       lookup.delete(name.toUpperCase());
     }
   }
-  const natural = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+  const natural = new Intl.Collator('ja', {
+    numeric: true,
+    sensitivity: 'base',
+  });
   return result.concat(
     [...lookup.values()].sort((a, b) => natural.compare(a, b) || a.localeCompare(b, 'ja')),
   );
 }
 
 export class Binder {
-  text = '';
+  private parts: string[] = [];
+  private snapshot?: string;
+  get text() {
+    return (this.snapshot ??= this.parts.join('\n'));
+  }
+  body(index: number) {
+    return this.parts[index];
+  }
   spans: { start: number; end: number }[] = [];
   blocked = false;
 
@@ -52,22 +62,45 @@ export class Binder {
   }
 
   private render(bodies: string[]) {
-    this.text = '';
-    this.spans = bodies.map((body, i) => {
-      if (i) this.text += '\n';
-      const start = this.text.length;
-      this.text += body;
-      const end = this.text.length;
+    this.parts = bodies;
+    this.snapshot = undefined;
+    let offset = 0;
+    this.spans = bodies.map((body) => {
+      const start = offset;
+      const end = start + body.length;
+      offset = end + 1;
       return { start, end };
     });
   }
 
   bodies() {
-    return this.spans.map((s) => this.text.slice(s.start, s.end));
+    return this.parts.slice();
   }
 
   chapterAtRange(from: number, to: number) {
     return this.spans.findIndex((s) => s.start <= from && to <= s.end);
+  }
+
+  // Common case: one edit wholly inside one chapter. Save still verifies
+  // the complete UTF-8 document against the independently reconstructed text.
+  edit(changes: readonly Change[], read: () => string) {
+    if (this.blocked || changes.length !== 1) return this.change(changes, read());
+    const { rangeOffset, rangeLength, text } = changes[0];
+    const i = this.chapterAtRange(rangeOffset, rangeOffset + rangeLength);
+    if (i < 0 || /[\r\0]/.test(text)) return this.change(changes, read());
+    const offset = rangeOffset - this.spans[i].start;
+    const body = this.parts[i];
+    this.parts[i] = body.slice(0, offset) + text + body.slice(offset + rangeLength);
+    this.snapshot = undefined;
+    const delta = text.length - rangeLength;
+    if (delta) {
+      this.spans[i].end += delta;
+      for (let j = i + 1; j < this.spans.length; j++) {
+        this.spans[j].start += delta;
+        this.spans[j].end += delta;
+      }
+    }
+    return false;
   }
 
   // Never infer ownership from editable header strings. Apply each batch
@@ -84,12 +117,10 @@ export class Binder {
       const pos = from - this.spans[i].start;
       bodies[i] = bodies[i].slice(0, pos) + normalize(text) + bodies[i].slice(pos + rangeLength);
     }
-    const before = this.text,
-      spans = this.spans;
+    const before = this.parts;
     this.render(bodies);
     if (this.text !== next || next.includes('\r') || next.includes('\0')) {
-      this.text = before;
-      this.spans = spans;
+      this.render(before);
       this.blocked = true;
     }
     return this.blocked;
