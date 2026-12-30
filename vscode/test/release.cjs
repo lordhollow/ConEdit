@@ -28,10 +28,55 @@ exports.run = async () => {
     d = editor.document;
   assert.equal(d.uri.scheme, 'conedit');
   assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+  const tabs = v.window.tabGroups.activeTabGroup.tabs.length;
+  const views = () => v.window.visibleTextEditors.filter((e) => e.document === d);
+  async function expectPanes(n) {
+    for (let i = 0; i < 50 && views().length !== n; i++) await new Promise((r) => setTimeout(r, 40));
+    assert.equal(views().length, n);
+    assert.equal(v.window.tabGroups.all.length, 1);
+    assert.equal(v.window.tabGroups.activeTabGroup.tabs.length, tabs);
+  }
+  const splitKey = 'workbench.editor.splitInGroupLayout';
+  const direction = () => v.workspace.getConfiguration().get(splitKey);
+  await expectPanes(1);
   if (!second) {
     assert.equal(d.getText(), '二\n末尾\n一');
     await editor.edit((b) => b.insert(editor.selection.active, '追記'));
+    assert.equal(direction(), 'horizontal');
+    for (const accept of [false, true]) {
+      const timer = setTimeout(
+        () =>
+          v.commands.executeCommand(
+            accept ? 'workbench.action.acceptSelectedQuickOpenItem' : 'workbench.action.closeQuickOpen',
+          ),
+        600,
+      );
+      const stop = setTimeout(() => v.commands.executeCommand('workbench.action.closeQuickOpen'), 3500);
+      try {
+        await v.commands.executeCommand('coneditor.splitInGroup');
+      } finally {
+        clearTimeout(timer);
+        clearTimeout(stop);
+      }
+      await expectPanes(accept ? 2 : 1);
+      assert.equal(direction(), accept ? 'vertical' : 'horizontal');
+    }
+    assert.ok(d.isDirty);
+    await v.commands.executeCommand('workbench.action.focusFirstSideEditor');
+    await v.commands.executeCommand('coneditor.jump', 0);
+    assert.equal(v.window.activeTextEditor.selection.active.line, 0);
+    await v.commands.executeCommand('workbench.action.focusSecondSideEditor');
+    await v.commands.executeCommand('coneditor.jump', 1);
+    assert.deepEqual(
+      views()
+        .map((e) => e.selection.active.line)
+        .sort(),
+      [0, 2],
+    );
     assert.ok(await d.save());
+    await v.commands.executeCommand('coneditor.joinInGroup');
+    await expectPanes(1);
+    assert.equal(v.window.activeTextEditor.selection.active.line, 2);
     await v.commands.executeCommand('coneditor.up');
   } else assert.equal(d.getText(), '追記一\n二\n末尾');
   assert.equal(fs.readFileSync(file('章2.txt'), 'utf8'), '二\r\n末尾');
@@ -42,6 +87,11 @@ exports.run = async () => {
     '<ArrayOfString><string>章1.txt</string></ArrayOfString>',
   );
   if (second) {
+    assert.equal(direction(), 'vertical');
+    await v.commands.executeCommand('coneditor.splitInGroup');
+    await expectPanes(2);
+    await v.commands.executeCommand('coneditor.joinInGroup');
+    await expectPanes(1);
     assert.equal(v.workspace.getConfiguration('editor', d).get('wordWrap'), 'on');
     await v.commands.executeCommand('coneditor.wrap');
     assert.equal(v.workspace.getConfiguration('coneditor').get('chapterBand'), true);
@@ -50,7 +100,7 @@ exports.run = async () => {
       await new Promise((r) => setTimeout(r, 60));
     assert.equal(d.getText(), '追記一\n外部変更');
     assert.equal(d.isDirty, false);
-    assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+    assert.equal(v.window.activeTextEditor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
     const labels = await v.commands.executeCommand('vscode.executeCodeLensProvider', d.uri);
     const review = labels.find((l) => l.command.command === 'coneditor.review');
     assert.match(review.command.title, /外部反映済/);

@@ -2,6 +2,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { contributes } = require('../package.json');
 
+test('only one of the in-tab split and join buttons occupies the same title slot', () => {
+  const find = (id) => contributes.menus['editor/title'].find((item) => item.command === id);
+  const split = find('coneditor.splitInGroup'),
+    join = find('coneditor.joinInGroup');
+  assert.equal(split.group, join.group);
+  assert.equal(split.when, 'resourceScheme == conedit && !sideBySideEditorActive');
+  assert.equal(join.when, 'resourceScheme == conedit && sideBySideEditorActive');
+});
 test('chapter menus use the active book even when the selected resource is a file', () => {
   const view = contributes.views.explorer.find((v) => v.id === 'coneditor.chapters');
   assert.equal(view.when, 'coneditor.active');

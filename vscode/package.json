@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -147,6 +147,18 @@
         "title": "ConEditor: 外部変更を比較・解決",
         "icon": "$(diff)",
         "enablement": "coneditor.active || resourceScheme == conedit-review"
+      },
+      {
+        "command": "coneditor.splitInGroup",
+        "title": "ConEditor: タブ内を上下に分割",
+        "icon": "$(split-vertical)",
+        "enablement": "coneditor.active && !sideBySideEditorActive"
+      },
+      {
+        "command": "coneditor.joinInGroup",
+        "title": "ConEditor: タブ内の上下分割を解除",
+        "icon": "$(layout-panel-off)",
+        "enablement": "coneditor.active && sideBySideEditorActive"
       }
     ],
     "menus": {
@@ -303,6 +315,26 @@
           "command": "coneditor.review",
           "when": "resourceScheme == conedit || resourceScheme == conedit-review",
           "group": "navigation@2"
+        },
+        {
+          "command": "coneditor.splitInGroup",
+          "when": "resourceScheme == conedit && !sideBySideEditorActive",
+          "group": "navigation@3"
+        },
+        {
+          "command": "coneditor.joinInGroup",
+          "when": "resourceScheme == conedit && sideBySideEditorActive",
+          "group": "navigation@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "coneditor.splitInGroup",
+          "when": "coneditor.active && !sideBySideEditorActive"
+        },
+        {
+          "command": "coneditor.joinInGroup",
+          "when": "coneditor.active && sideBySideEditorActive"
         }
       ]
     },

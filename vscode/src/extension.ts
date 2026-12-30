@@ -324,6 +324,52 @@ export function activate(context: v.ExtensionContext) {
       );
     return bind(uri, previous.input, folder, sources).s;
   }
+  let changingSplit = false;
+  async function splitView(split: boolean) {
+    const editor = v.window.activeTextEditor;
+    if (changingSplit || !editor || !sessions.has(editor.document.uri.toString())) return;
+    const group = v.window.tabGroups.activeTabGroup;
+    const tab = group.activeTab;
+    const stillActive = () =>
+      v.window.activeTextEditor === editor &&
+      v.window.tabGroups.activeTabGroup === group &&
+      group.activeTab === tab;
+    changingSplit = true;
+    try {
+      const key = 'workbench.editor.splitInGroupLayout';
+      const config = v.workspace.getConfiguration();
+      if (split && config.get(key) !== 'vertical') {
+        // The orientation belongs to the workbench, not to a single text editor.
+        const workspace = config.inspect(key)?.workspaceValue !== undefined;
+        const scope = workspace ? 'このワークスペース' : 'VS Code のユーザー設定';
+        const choice = await v.window.showQuickPick(
+          [
+            {
+              label: '上下に変更して分割',
+              apply: true,
+              detail:
+                scope + ' のタブ内分割を上下に変更します。他の文書にも適用され、分割解除後も設定は残ります。',
+            },
+            { label: 'キャンセル', apply: false },
+          ],
+          { title: 'タブ内の分割方向を左右から上下に変更しますか？', ignoreFocusOut: true },
+        );
+        if (!choice?.apply || !stillActive()) return;
+        await config.update(
+          key,
+          'vertical',
+          workspace ? v.ConfigurationTarget.Workspace : v.ConfigurationTarget.Global,
+        );
+      }
+      if (!stillActive()) return;
+      await v.commands.executeCommand(
+        split ? 'workbench.action.splitEditorInGroup' : 'workbench.action.joinEditorInGroup',
+        editor.document.uri,
+      );
+    } finally {
+      changingSplit = false;
+    }
+  }
   const deny = (): never => {
     throw v.FileSystemError.NoPermissions();
   };
@@ -332,6 +378,8 @@ export function activate(context: v.ExtensionContext) {
     lenses,
     emptyChapter,
     band,
+    v.commands.registerCommand('coneditor.splitInGroup', () => splitView(true)),
+    v.commands.registerCommand('coneditor.joinInGroup', () => splitView(false)),
     v.commands.registerCommand('coneditor.wrap', () =>
       v.commands.executeCommand('editor.action.toggleWordWrap'),
     ),
