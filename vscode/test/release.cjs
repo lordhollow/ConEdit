@@ -20,7 +20,10 @@ exports.run = async () => {
     fs.writeFileSync(file('order.xml'), '<ArrayOfString><string>章1.txt</string></ArrayOfString>');
   }
   await ext.activate();
-  await v.commands.executeCommand('coneditor.open', v.Uri.file(file('章1.txt')));
+  assert.equal(v.workspace.workspaceFolders?.length ?? 0, 0);
+  const original = v.Uri.file(file('章1.txt'));
+  await v.window.showTextDocument(original, { preview: false });
+  await v.commands.executeCommand('coneditor.open');
   const editor = v.window.activeTextEditor,
     d = editor.document;
   assert.equal(d.uri.scheme, 'conedit');
@@ -67,6 +70,31 @@ exports.run = async () => {
       .filter((doc) => doc.uri.scheme === 'conedit-review')
       .map((doc) => doc.getText());
     assert.deepEqual(sides.sort(), ['二\n末尾', '外部変更'].sort());
+    await v.commands.executeCommand('workbench.action.closeActiveEditor');
+    await v.window.showTextDocument(d);
+    for (const [action, name] of [
+      ['append', '章3.txt'],
+      ['insert', '章4.txt'],
+    ]) {
+      await v.commands.executeCommand('coneditor.chapters.focus');
+      const accept = setTimeout(
+        () => v.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'),
+        650,
+      );
+      const cancel = setTimeout(() => v.commands.executeCommand('workbench.action.closeQuickOpen'), 3500);
+      try {
+        await v.commands.executeCommand('coneditor.' + action);
+      } finally {
+        clearTimeout(accept);
+        clearTimeout(cancel);
+      }
+      assert.equal(fs.readFileSync(file(name), 'utf8'), '');
+      assert.ok(
+        v.window.tabGroups.all.some((g) =>
+          g.tabs.some((tab) => tab.input.uri?.toString() === original.toString()),
+        ),
+      );
+    }
   }
   await v.commands.executeCommand('workbench.action.closeAllEditors');
   fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');
