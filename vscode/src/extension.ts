@@ -93,12 +93,14 @@ export function activate(context: v.ExtensionContext) {
     return '《' + s.binder.chapters[i].name + '》' + (source ? '  ' + formats[source.encoding].label : '');
   }
   let atStart = false,
-    atEnd = false;
+    atEnd = false,
+    across = false;
   const status = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 20);
   function refresh() {
     status.hide();
     let start = false,
-      end = false;
+      end = false,
+      crosses = false;
     for (const editor of v.window.visibleTextEditors) {
       const s = sessions.get(editor.document.uri.toString());
       if (!s) continue;
@@ -109,7 +111,8 @@ export function activate(context: v.ExtensionContext) {
       for (const selection of editor.selections) {
         const from = editor.document.offsetAt(selection.start),
           to = editor.document.offsetAt(selection.end);
-        const span = spans.find((x) => x.start <= from && x.end >= to);
+        const span = spans[s.binder.chapterAtRange(from, to)];
+        crosses ||= !blocked && !span;
         start ||= !blocked && (!span || (selection.isEmpty && from === span.start));
         end ||= !blocked && (!span || (selection.isEmpty && to === span.end));
       }
@@ -121,7 +124,13 @@ export function activate(context: v.ExtensionContext) {
     if (start !== atStart)
       void v.commands.executeCommand('setContext', 'coneditor.atStart', (atStart = start));
     if (end !== atEnd) void v.commands.executeCommand('setContext', 'coneditor.atEnd', (atEnd = end));
+    if (crosses !== across)
+      void v.commands.executeCommand('setContext', 'coneditor.across', (across = crosses));
   }
+  const protect = () => {
+    v.window.setStatusBarMessage('ConEditor: ファイル境界をまたぐ編集はできません。', 2000);
+  };
+  const protectKind = v.DocumentDropOrPasteEditKind.Text.append('coneditor', 'protect');
   function session(uri: v.Uri) {
     const s = sessions.get(uri.toString());
     if (s) return s;
@@ -140,8 +149,25 @@ export function activate(context: v.ExtensionContext) {
   context.subscriptions.push(
     events,
     lenses,
-    v.commands.registerCommand('coneditor.protect', () =>
-      v.window.setStatusBarMessage('ConEditor: ファイル境界は削除できません。', 1800),
+    v.commands.registerCommand('coneditor.protect', protect),
+    v.languages.registerDocumentPasteEditProvider(
+      { scheme: 'conedit' },
+      {
+        provideDocumentPasteEdits(document, ranges) {
+          const binder = sessions.get(document.uri.toString())?.binder;
+          if (
+            !binder ||
+            binder.blocked ||
+            !ranges.some(
+              (r) => binder.chapterAtRange(document.offsetAt(r.start), document.offsetAt(r.end)) < 0,
+            )
+          )
+            return;
+          protect();
+          return [new v.DocumentPasteEdit('', 'ConEditor: 境界を保護', protectKind)];
+        },
+      },
+      { providedPasteEditKinds: [protectKind], pasteMimeTypes: ['*/*'] },
     ),
     v.languages.registerCodeLensProvider(
       { scheme: 'conedit' },
@@ -190,14 +216,35 @@ export function activate(context: v.ExtensionContext) {
       },
       { isCaseSensitive: true },
     ),
-    v.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
+    v.workspace.onDidChangeTextDocument(async ({ document, contentChanges, reason }) => {
       const s = sessions.get(document.uri.toString());
       if (!s) return;
       const blocked = s.binder.blocked;
-      if (s.binder.change(contentChanges, document.getText()) && !blocked)
-        void v.window.showWarningMessage(
-          'ConEditor: 境界を変更したため保存を停止しました。元に戻してください。',
+      if (s.binder.change(contentChanges, document.getText()) && !blocked) {
+        const crossing = contentChanges.some(
+          (c) =>
+            c.rangeLength > 0 && s.binder.chapterAtRange(c.rangeOffset, c.rangeOffset + c.rangeLength) < 0,
         );
+        // A compensating edit creates an extra undo entry which can reintroduce
+        // the rejected change. Undo the active edit itself, including on redo.
+        // Keep writes blocked until VS Code returns the exact verified text.
+        if (
+          crossing &&
+          reason !== v.TextDocumentChangeReason.Undo &&
+          v.window.activeTextEditor?.document === document
+        ) {
+          try {
+            await v.commands.executeCommand('undo', document.uri);
+          } catch {
+            // A closed editor or failed undo must leave the save guard in place.
+          }
+          if (!s.binder.blocked) protect();
+        }
+        if (s.binder.blocked)
+          void v.window.showWarningMessage(
+            'ConEditor: 境界を変更したため保存を停止しました。元に戻してください。',
+          );
+      }
       refresh();
     }),
     v.workspace.onDidOpenTextDocument((doc) => {

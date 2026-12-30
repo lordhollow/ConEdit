@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -120,6 +120,17 @@
       ]
     },
     "keybindings": [
+      {
+        "command": "coneditor.protect",
+        "key": "ctrl+v",
+        "mac": "cmd+v",
+        "when": "editorTextFocus && resourceScheme == conedit && coneditor.across"
+      },
+      {
+        "command": "coneditor.protect",
+        "key": "shift+insert",
+        "when": "editorTextFocus && resourceScheme == conedit && coneditor.across"
+      },
       {
         "command": "coneditor.protect",
         "key": "backspace",

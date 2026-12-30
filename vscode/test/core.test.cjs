@@ -2,6 +2,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Binder, ordered } = require('../out/core');
 const sample = () => new Binder(['😀\n\n', '', '《1.txt》'].map((body, i) => ({ name: i + '.txt', body })));
+test('only the separating newline is protected, including around empty chapters', () => {
+  const b = sample();
+  for (const [i, { start, end }] of b.spans.entries()) {
+    assert.equal(b.chapterAtRange(start, end), i);
+    assert.equal(b.chapterAtRange(end, end), i);
+    if (i) assert.equal(b.chapterAtRange(start - 1, start), -1);
+  }
+});
 test('round trip and simultaneous edits including empty file', () => {
   const b = sample();
   assert.deepEqual(

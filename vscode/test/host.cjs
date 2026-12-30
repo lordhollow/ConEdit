@@ -18,15 +18,59 @@ exports.run = async function () {
   const labels = await v.commands.executeCommand('vscode.executeCodeLensProvider', d.uri);
   assert.equal(labels.length, 3);
   assert.equal(labels[1].command.title, '《1.txt》');
-  await editor.edit((b) => b.delete(d.lineAt(1).rangeIncludingLineBreak));
-  assert.ok(s.binder.blocked);
-  await assert.rejects(v.workspace.fs.writeFile(d.uri, Buffer.from(d.getText())));
-  await v.commands.executeCommand('undo');
+  async function settled() {
+    for (let i = 0; i < 50 && s.binder.blocked; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(s.binder.blocked, false);
+  }
+  // Invoke the editor's paste operation directly, without touching the system clipboard.
+  async function paste(text) {
+    await v.commands.executeCommand('paste', { text, pasteOnNewLine: false, multicursorText: null });
+    await settled();
+  }
+  editor.selection = new v.Selection(0, 1, 2, 2);
+  await paste('貼り付け');
+  assert.equal(d.getText(), s.saved, 'cross-chapter paste changed the text');
+  assert.equal(d.isDirty, false);
+  editor.selection = new v.Selection(0, 0, 0, 1);
+  await paste('通常');
+  assert.equal(d.getText(), '通常章追加\n\n😀三章');
+  const unsaved = d.getText();
+  editor.selection = new v.Selection(2, 0, 1, 0);
+  await paste('複数行\nペースト');
+  assert.equal(d.getText(), unsaved);
+  assert.ok(d.isDirty);
   assert.equal(s.binder.blocked, false);
-  assert.equal(d.getText(), s.saved);
-  await v.commands.executeCommand('redo');
-  assert.ok(s.binder.blocked);
+  editor.selections = [new v.Selection(0, 0, 0, 1), new v.Selection(1, 0, 2, 2)];
+  await paste('複数箇所');
+  assert.equal(d.getText(), unsaved);
+  assert.equal(s.binder.blocked, false);
+  assert.equal((await v.commands.executeCommand('vscode.executeCodeLensProvider', d.uri)).length, 3);
   await v.commands.executeCommand('undo');
+  assert.equal(d.getText(), s.saved, 'undo should skip refused pastes');
+  assert.equal(s.binder.blocked, false);
+  await v.commands.executeCommand('redo');
+  assert.equal(d.getText(), unsaved);
+  await v.commands.executeCommand('redo');
+  await settled();
+  assert.equal(d.getText(), unsaved);
+  editor.selection = new v.Selection(0, 1, 2, 2);
+  await v.commands.executeCommand('type', { text: 'あ' });
+  await settled();
+  assert.equal(d.getText(), unsaved);
+  assert.ok(d.isDirty);
+  editor.selection = new v.Selection(0, 0, 2, 4);
+  await v.commands.executeCommand('type', { text: '全文置換' });
+  await settled();
+  assert.equal(d.getText(), unsaved);
+  assert.deepEqual(s.binder.bodies(), ['通常章追加', '', '😀三章']);
+  editor.selection = new v.Selection(0, 0, 0, 2);
+  await v.commands.executeCommand('type', { text: '一' });
+  assert.equal(d.getText(), s.saved);
+  await editor.edit((b) => b.delete(d.lineAt(1).rangeIncludingLineBreak));
+  await settled();
+  assert.equal(d.getText(), s.saved);
+  await assert.rejects(v.workspace.fs.writeFile(d.uri, Buffer.from('壊れた文書')));
+  await d.save();
   const fs = require('node:fs'),
     path = require('node:path');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'conedit-host-'));

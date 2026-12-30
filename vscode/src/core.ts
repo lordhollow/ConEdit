@@ -66,6 +66,10 @@ export class Binder {
     return this.spans.map((s) => this.text.slice(s.start, s.end));
   }
 
+  chapterAtRange(from: number, to: number) {
+    return this.spans.findIndex((s) => s.start <= from && to <= s.end);
+  }
+
   // Never infer ownership from editable header strings. Apply each batch
   // against the previous snapshot, including multi-cursor edits.
   change(changes: readonly Change[], next: string) {
@@ -75,7 +79,7 @@ export class Binder {
     for (const { rangeOffset: from, rangeLength, text } of [...changes].sort(
       (a, b) => b.rangeOffset - a.rangeOffset,
     )) {
-      const i = this.spans.findIndex((s) => s.start <= from && from + rangeLength <= s.end);
+      const i = this.chapterAtRange(from, from + rangeLength);
       if (i < 0) return (this.blocked = true);
       const pos = from - this.spans[i].start;
       bodies[i] = bodies[i].slice(0, pos) + normalize(text) + bodies[i].slice(pos + rangeLength);
