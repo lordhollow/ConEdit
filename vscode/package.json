@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -291,6 +291,20 @@
             "JSON を優先"
           ],
           "description": "章順ファイルの優先形式。片方だけならその形式を使います。切り替え後は結合タブを開き直してください。"
+        },
+        "coneditor.lineNumbers": {
+          "type": "string",
+          "enum": [
+            "document",
+            "chapter"
+          ],
+          "default": "document",
+          "scope": "resource",
+          "enumDescriptions": [
+            "エディターは通し番号、ステータスバーは章内行番号",
+            "エディターは章ごとの行番号、ステータスバーは通算行番号と総行数"
+          ],
+          "description": "結合タブの行番号を選択します。章ごとの番号は本文の行頭に表示され、コピーや保存には含まれません。"
         }
       }
     }

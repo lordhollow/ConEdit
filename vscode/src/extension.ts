@@ -6,6 +6,7 @@ import { orderFormat, OrderPreference, discard, inspect, load, records, recover,
 import { decode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
+import { installLines, perChapter } from './lines';
 import { installNavigation } from './navigation';
 import { prepareMigration, changeOrder, moved, nextName, selectedChapters, validateName } from './chapters';
 
@@ -165,8 +166,10 @@ export function activate(context: v.ExtensionContext) {
             (index + 1) +
             '/' +
             chapters.length +
-            '  行 ' +
-            (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1);
+            (perChapter(s)
+              ? '  通算行 ' + (editor.selection.active.line + 1) + ' / ' + editor.document.lineCount
+              : '  章内行 ' +
+                (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1));
       if (label !== status.text) status.text = label;
     }
     if (active !== !!s) {
@@ -185,6 +188,7 @@ export function activate(context: v.ExtensionContext) {
     v.window.setStatusBarMessage('ConEditor: ファイル境界をまたぐ編集はできません。', 2000);
   };
   const protectKind = v.DocumentDropOrPasteEditKind.Text.append('coneditor', 'protect');
+  const lines = installLines(context, sessions, refresh);
   function session(uri: v.Uri) {
     const s = sessions.get(uri.toString());
     if (s) return s;
@@ -305,7 +309,11 @@ export function activate(context: v.ExtensionContext) {
             'ConEditor: 境界を変更したため保存を停止しました。元に戻してください。',
           );
       }
-      for (const editor of v.window.visibleTextEditors) if (editor.document === document) markEmpty(editor);
+      for (const editor of v.window.visibleTextEditors)
+        if (editor.document === document) {
+          markEmpty(editor);
+          lines.paint(editor);
+        }
       if (v.window.activeTextEditor?.document === document) refresh(modified);
     }),
     v.workspace.onDidOpenTextDocument((doc) => {
@@ -341,6 +349,7 @@ export function activate(context: v.ExtensionContext) {
       selection: new v.Range(p, p),
     });
     markEmpty(editor);
+    lines.paint(editor);
     refresh();
     return editor;
   }
@@ -708,6 +717,12 @@ export function activate(context: v.ExtensionContext) {
     });
   if (context.extensionMode !== v.ExtensionMode.Production) {
     context.subscriptions.push(
+      v.commands.registerCommand('coneditor.inspectLines', () => ({
+        status: status.text,
+        labels: lines
+          .decorations(v.window.activeTextEditor!)
+          .map((d) => d.renderOptions?.before?.contentText?.trim()),
+      })),
       v.commands.registerCommand('coneditor.sample', () =>
         show(
           new Binder(['一章', '', '三章'].map((body, i) => ({ name: i + '.txt', body }))),

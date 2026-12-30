@@ -86,7 +86,24 @@ exports.run = async function () {
     assert.equal(e.document.languageId, 'coneditor');
     assert.equal(e.selection.active.line, 2);
     assert.equal(e.document.lineAt(4).text, '章10');
-    await e.edit((b) => b.insert(e.selection.active, '追加\n'));
+    const settings = v.workspace.getConfiguration('coneditor');
+    const priorMode = settings.inspect('lineNumbers').globalValue;
+    const originalStyle = e.options.lineNumbers;
+    const inspect = () => v.commands.executeCommand('coneditor.inspectLines');
+    try {
+      await settings.update('lineNumbers', 'chapter', v.ConfigurationTarget.Global);
+      await new Promise((r) => setTimeout(r, 250));
+      assert.equal(e.options.lineNumbers, v.TextEditorLineNumbersStyle.Off);
+      assert.deepEqual((await inspect()).labels, ['1', '2', '1', '2', '1', '2']);
+      assert.match((await inspect()).status, /通算行 3 \/ 6/);
+      await e.edit((b) => b.insert(e.selection.active, '追加\n'));
+      assert.deepEqual((await inspect()).labels, ['1', '2', '1', '2', '3', '1', '2']);
+    } finally {
+      await settings.update('lineNumbers', priorMode, v.ConfigurationTarget.Global);
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(e.options.lineNumbers, originalStyle);
+    assert.match((await inspect()).status, /章内行/);
     assert.equal(await e.document.save(), true);
     assert.equal(fs.readFileSync(name(2), 'utf8'), '追加\r\n章2\r\n行末');
     await v.commands.executeCommand('coneditor.open', v.Uri.file(name(10)));
@@ -152,8 +169,7 @@ exports.run = async function () {
       );
       assert.ok(await nav.document.save());
     }
-    const outline = () =>
-      v.commands.executeCommand('vscode.executeDocumentSymbolProvider', nav.document.uri);
+    const outline = () => v.commands.executeCommand('vscode.executeDocumentSymbolProvider', nav.document.uri);
     const initial = await outline();
     assert.equal(initial.length, 2);
     assert.equal(initial[0].children[0].children[0].children[0].name, '第一節');
@@ -189,7 +205,14 @@ exports.run = async function () {
     await v.commands.executeCommand('coneditor.saveChapter');
     assert.equal(part.document.isDirty, false);
     assert.equal(fs.readFileSync(name(10), 'utf8'), '※' + old[2]);
+    await settings.update('orderFormat', 'json', v.ConfigurationTarget.Global);
     await v.commands.executeCommand('coneditor.up');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'order.json'), 'utf8')), [
+      '本文1.txt',
+      '本文10.txt',
+      '本文2.txt',
+    ]);
+    await settings.update('orderFormat', undefined, v.ConfigurationTarget.Global);
     const reordered = v.window.activeTextEditor;
     assert.equal(reordered.document.lineAt(2).text, '※' + old[2].split('\r\n')[0]);
     assert.equal(reordered.selection.active.line, 2);
