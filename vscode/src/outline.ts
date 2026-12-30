@@ -32,6 +32,22 @@ export function outline(name: string, body: string): Heading[] {
   return roots;
 }
 
+const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+
+export function chapterPreview(text: string) {
+  // Keep the full first line for VS Code's width-dependent tree ellipsis.
+  const line =
+    text
+      .match(/\S[^\r\n\u2028\u2029]*/u)?.[0]
+      .trimEnd()
+      .replace(/\t+/g, ' ') ?? '';
+  let count = 0;
+  for (const { index } of graphemes.segment(line)) {
+    if (count++ === 30) return { line, tooltip: line.slice(0, index) + '…' };
+  }
+  return { line, tooltip: line };
+}
+
 export function chapterInfo(binder: Binder, index: number, crlf: boolean) {
   const text = binder.body(index);
   const chapter = binder.chapters[index];

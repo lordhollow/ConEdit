@@ -6,6 +6,19 @@ exports.run = async function () {
   const editor = v.window.activeTextEditor;
   const d = editor.document;
   assert.equal(d.getText(), s.binder.text);
+  const preview = (index) => v.commands.executeCommand('coneditor.testChapterPreview', index);
+  assert.equal((await preview(1)).description, '0 字');
+  const opening = '冒'.repeat(30) + '続き';
+  await editor.edit((b) =>
+    b.insert(d.positionAt(s.binder.spans[1].start), '\n　\n  ' + opening + '\n次の行'),
+  );
+  const entry = await preview(1);
+  assert.ok(entry.description.endsWith(' 字  ' + opening));
+  assert.ok(entry.tooltip.split('\n').includes('冒'.repeat(30) + '…'));
+  assert.doesNotMatch(entry.tooltip, /続き|次の行/);
+  await v.commands.executeCommand('undo');
+  assert.equal((await preview(1)).description, '0 字');
+  assert.equal(d.getText(), s.binder.text);
   await editor.edit((builder) => {
     builder.insert(d.positionAt(s.binder.spans[0].end), '追加');
     builder.insert(d.positionAt(s.binder.spans[2].start), '😀');

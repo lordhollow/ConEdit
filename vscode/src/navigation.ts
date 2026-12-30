@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { changeLabel, ChapterChange } from './changes';
 import { Binder } from './core';
 import { formats, Source } from './encoding';
-import { chapterInfo, Heading, outline } from './outline';
+import { chapterInfo, chapterPreview, Heading, outline } from './outline';
 
 interface Book {
   uri: v.Uri;
@@ -45,18 +45,20 @@ function symbols(document: v.TextDocument, book: Book) {
   });
 }
 
-function item({ book, index, current }: Row) {
+function item({ book, index, current }: Row, showPreview = true) {
   const source = book.sources?.[index];
   const { name, size, dirty } = chapterInfo(book.binder, index, source?.crlf ?? false);
   const row = new v.TreeItem(name);
   row.id = book.uri.toString() + '#' + index;
   const change = book.external?.changes.get(name);
   if (change) row.contextValue = 'changed';
-  row.description =
+  const summary =
     (change ? changeLabel(change, book.binder.body(index)) + '  ' : '') +
     (dirty ? '● ' : '') +
     size.toLocaleString('ja-JP') +
     ' 字';
+  const preview = showPreview ? chapterPreview(book.binder.body(index)) : undefined;
+  row.description = preview?.line ? summary + '  ' + preview.line : summary;
   row.iconPath = current
     ? new v.ThemeIcon('arrow-right', new v.ThemeColor('textLink.foreground'))
     : new v.ThemeIcon(dirty ? 'edit' : 'file-text');
@@ -69,7 +71,8 @@ function item({ book, index, current }: Row) {
     ...(change ? ['右クリックで外部変更を比較・解決'] : []),
     current ? name + '（現在の章）' : name,
     dirty ? '未保存' : '保存済み',
-    row.description,
+    summary,
+    ...(preview?.tooltip ? [preview.tooltip] : []),
     ...(source
       ? [formats[source.encoding].label, source.raw.length.toLocaleString('ja-JP') + ' バイト（保存時）']
       : []),
@@ -90,6 +93,15 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
     getChildren: (parent) => (parent ? [] : rows),
     getTreeItem: item,
   });
+
+  if (context.extensionMode === v.ExtensionMode.Test) {
+    context.subscriptions.push(
+      v.commands.registerCommand('coneditor.testChapterPreview', (index: number) => {
+        const { description, tooltip } = item(rows[index]);
+        return { description, tooltip };
+      }),
+    );
+  }
 
   function update(modified: readonly number[] = [], reset = false) {
     const editor = v.window.activeTextEditor;
@@ -133,7 +145,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   }
   async function pick() {
     const choices = rows.map((row) => {
-      const entry = item(row);
+      const entry = item(row, false);
       return { label: entry.label as string, description: String(entry.description), row };
     });
     const result = await v.window.showQuickPick(choices, { title: '章へ移動' });

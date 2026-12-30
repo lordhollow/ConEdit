@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { outline, chapterInfo } = require('../out/outline');
+const { outline, chapterInfo, chapterPreview } = require('../out/outline');
 const { Binder } = require('../out/core');
 
 test('legacy outline closes sibling and parent ranges at the right lines', () => {
@@ -39,6 +39,20 @@ test('markdown hierarchy skips fenced text, lists and quotes and includes setext
   );
   assert.equal(tree[0].children[0].children[0].line, 12);
   assert.equal(tree[0].endLine, 12);
+});
+
+test('preview skips blank lines and indentation and stops at the first line break', () => {
+  for (const text of ['', ' \t\n　\r\n']) assert.deepEqual(chapterPreview(text), { line: '', tooltip: '' });
+  const line = '最初の 一行';
+  assert.deepEqual(chapterPreview('\r\n　\n \t最初の\t一行　\r\n二行目'), { line, tooltip: line });
+  assert.equal(chapterPreview('短文\u2028次の行').tooltip, '短文');
+});
+
+test('only the tooltip is limited to 30 graphemes, including emoji and combining marks', () => {
+  const first = '文'.repeat(28) + 'か\u3099👩‍💻';
+  assert.deepEqual(chapterPreview(first), { line: first, tooltip: first });
+  const line = first + '続き'.repeat(50);
+  assert.deepEqual(chapterPreview(line + '\n次の行'), { line, tooltip: first + '…' });
 });
 
 test('chapter sizes match original line endings, dirty state follows edits, undo and save', () => {
