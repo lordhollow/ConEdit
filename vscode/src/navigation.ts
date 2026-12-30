@@ -68,6 +68,7 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
   const changed = new v.EventEmitter<Row[] | undefined>();
   let rows: Row[] = [];
   let current = -1;
+  let lastBinder: Binder | undefined;
   // Automatic tracking must never open, reveal or select a sidebar view.
   // Only explicit user commands below are allowed to change the focused editor.
   const view = v.window.registerTreeDataProvider<Row>('coneditor.chapters', {
@@ -81,10 +82,9 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
     const book = editor && books.get(editor.document.uri.toString());
     const offset = editor?.document.offsetAt(editor.selection.active);
     const index =
-      book && !book.binder.blocked && offset !== undefined
-        ? book.binder.chapterAtRange(offset, offset)
-        : -1;
-    if (book !== rows[0]?.book) {
+      book && !book.binder.blocked && offset !== undefined ? book.binder.chapterAtRange(offset, offset) : -1;
+    if (book !== rows[0]?.book || book?.binder !== lastBinder) {
+      lastBinder = book?.binder;
       current = index;
       rows = book ? book.binder.chapters.map((_, i) => ({ book, index: i, current: i === index })) : [];
       changed.fire(undefined);

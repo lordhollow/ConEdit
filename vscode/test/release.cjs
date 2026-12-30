@@ -38,6 +38,16 @@ exports.run = async () => {
     fs.readFileSync(file('order.xml'), 'utf8'),
     '<ArrayOfString><string>章1.txt</string></ArrayOfString>',
   );
+  if (second) {
+    assert.equal(v.workspace.getConfiguration('editor', d).get('wordWrap'), 'on');
+    await v.commands.executeCommand('coneditor.wrap');
+    assert.equal(v.workspace.getConfiguration('coneditor').get('chapterBand'), true);
+    fs.writeFileSync(file('章2.txt'), '外部変更');
+    for (let i = 0; i < 100 && !d.getText().endsWith('外部変更'); i++)
+      await new Promise((r) => setTimeout(r, 60));
+    assert.equal(d.getText(), '追記一\n外部変更');
+    assert.equal(d.isDirty, false);
+  }
   await v.commands.executeCommand('workbench.action.closeAllEditors');
   fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');
 };

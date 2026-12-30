@@ -67,6 +67,7 @@ export function load(
   input: string,
   hint?: (folder: string, name: string, raw: Buffer) => Encoding | undefined,
   preference: OrderPreference = 'auto',
+  cache?: ReadonlyMap<string, Source>,
 ) {
   const resolved = fs.realpathSync.native(input);
   if (fs.lstatSync(input).isSymbolicLink()) throw Error('リンクは対象外です。');
@@ -86,7 +87,8 @@ export function load(
     if (/[\r\n]/.test(name)) throw Error('ファイル名に改行が含まれています。');
     try {
       const raw = fs.readFileSync(path.join(folder, name));
-      sources.push(decode(raw, name, hint?.(folder, name, raw)));
+      const cached = cache?.get(name);
+      sources.push(cached?.raw.equals(raw) ? cached : decode(raw, name, hint?.(folder, name, raw)));
     } catch (error) {
       issues.push(String(error));
     }

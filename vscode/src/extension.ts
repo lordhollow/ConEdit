@@ -1,6 +1,7 @@
 import * as v from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
-import { Binder } from './core';
+import { ExternalChanges } from './external';
+import { Binder, ordered, series } from './core';
 import * as path from 'node:path';
 import { orderFormat, OrderPreference, discard, inspect, load, records, recover, save, Source } from './io';
 import { decode, Encoding, encodings, formats } from './encoding';
@@ -24,6 +25,7 @@ interface Bookmark {
 
 interface Session {
   binder: Binder;
+  external?: ExternalChanges;
   uri: v.Uri;
   time: number;
   saved: string;
@@ -88,6 +90,7 @@ export function activate(context: v.ExtensionContext) {
       folder,
       input,
       async save(bodies, target) {
+        if (s.external?.text !== undefined) throw Error('外部変更の反映中です。もう一度保存してください。');
         const modified = sources.flatMap((source, i) =>
           source.body !== bodies[i] || (target && source.encoding !== target) ? [i] : [],
         );
@@ -98,6 +101,74 @@ export function activate(context: v.ExtensionContext) {
     };
     sessions.set(uri.toString(), s);
     opened.set(sessionId(folder, sources), s);
+    s.external = new ExternalChanges(
+      folder,
+      uri,
+      sources,
+      (changed) => {
+        const cache = new Map(sources.map((c) => [c.name, c]));
+        // Recheck only the reported files for ordinary edits and our own saves.
+        // A directory or order change, a missing file, manual reload and refocus
+        // all require checking membership and order as well.
+        if (
+          changed?.size &&
+          [...changed].every(
+            (name) =>
+              cache.has(name) && fs.lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isFile(),
+          )
+        ) {
+          return sources.map((c) => {
+            if (!changed.has(c.name)) return c;
+            const raw = fs.readFileSync(path.join(folder, c.name));
+            return raw.equals(c.raw) ? c : decode(raw, c.name);
+          });
+        }
+        let target = input;
+        if (!fs.existsSync(input) && key(path.dirname(input)) === key(folder)) {
+          const anchor = path.basename(input);
+          const candidates = ordered(
+            fs
+              .readdirSync(folder, { withFileTypes: true })
+              .filter((e) => e.isFile())
+              .map((e) => e.name),
+            [],
+            anchor,
+          );
+          const replacement = candidates.find((n) => !!series(anchor) === !!series(n));
+          if (replacement) target = path.join(folder, replacement);
+          else if (!series(anchor) && /\.txt$/i.test(anchor)) target = folder;
+        }
+        const group = load(target, undefined, preference(input), cache);
+        if (key(group.folder) !== key(folder)) throw Error('元フォルダーが変わりました。');
+        return group.sources;
+      },
+      () => {
+        s.time = Math.max(Date.now(), s.time + 1);
+        events.fire([{ type: v.FileChangeType.Changed, uri }]);
+      },
+      (next, updated) => {
+        const oldId = sessionId(folder, sources);
+        if (opened.get(oldId) === s) opened.delete(oldId);
+        if (key(path.dirname(input)) === key(folder) && !updated.some((c) => c.name === path.basename(input))) {
+          const hasNumber = !!series(path.basename(input));
+          const replacement = updated.find((c) => !!series(c.name) === hasNumber);
+          input = s.input = replacement ? path.join(folder, replacement.name) : folder;
+        }
+        sources.splice(0, sources.length, ...updated);
+        opened.set(sessionId(folder, sources), s);
+        s.binder = next;
+        s.saved = next.text;
+        void remember();
+        lenses.fire();
+        for (const editor of v.window.visibleTextEditors) {
+          if (editor.document.uri.toString() !== uri.toString()) continue;
+          markChapters(editor);
+          lines.paint(editor);
+          if (v.window.activeTextEditor === editor) refresh();
+        }
+      },
+      () => !s.binder.blocked && s.binder.text === s.saved && !records(root).some((r) => r.folder === folder),
+    );
     return { s, remember };
   }
   const events = new v.EventEmitter<v.FileChangeEvent[]>();
@@ -115,9 +186,38 @@ export function activate(context: v.ExtensionContext) {
       margin: '0 0 0 1em',
     },
   });
-  function markEmpty(editor: v.TextEditor) {
-    const binder = sessions.get(editor.document.uri.toString())?.binder;
-    if (!binder) return;
+  const band = v.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    backgroundColor: new v.ThemeColor('coneditor.chapterBackground'),
+    borderColor: new v.ThemeColor('coneditor.chapterBorder'),
+    borderStyle: 'solid',
+    borderWidth: '1px 0 0 0',
+    rangeBehavior: v.DecorationRangeBehavior.ClosedClosed,
+  });
+  function markChapters(editor: v.TextEditor) {
+    const book = sessions.get(editor.document.uri.toString());
+    if (!book) return;
+    const { binder } = book;
+    const enabled = v.workspace
+      .getConfiguration('coneditor', book.folder ? v.Uri.file(book.folder) : undefined)
+      .get('chapterBand', true);
+    const bands: v.Range[] = [];
+    if (enabled && !binder.blocked) {
+      let last = -1;
+      for (const range of editor.visibleRanges) {
+        const start = editor.document.offsetAt(new v.Position(Math.max(0, range.start.line - 4), 0));
+        const end = editor.document.offsetAt(
+          new v.Position(Math.min(editor.document.lineCount - 1, range.end.line + 4), 0),
+        );
+        const from = Math.max(last + 1, binder.chapterAtRange(start, start));
+        for (let i = from; i < binder.spans.length && binder.spans[i].start <= end; i++) {
+          last = i;
+          const p = editor.document.positionAt(binder.spans[i].start);
+          bands.push(new v.Range(p, p));
+        }
+      }
+    }
+    editor.setDecorations(band, bands);
     const ranges = binder.blocked
       ? []
       : binder.spans.flatMap(({ start, end }) => {
@@ -126,6 +226,7 @@ export function activate(context: v.ExtensionContext) {
           return [new v.Range(p, p)];
         });
     editor.setDecorations(emptyChapter, ranges);
+    return bands;
   }
   function caption(s: Session, i: number) {
     const source = s.sources?.[i];
@@ -208,7 +309,15 @@ export function activate(context: v.ExtensionContext) {
     events,
     lenses,
     emptyChapter,
-    v.window.onDidChangeVisibleTextEditors((editors) => editors.forEach(markEmpty)),
+    band,
+    v.commands.registerCommand('coneditor.wrap', () =>
+      v.commands.executeCommand('editor.action.toggleWordWrap'),
+    ),
+    v.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('coneditor.chapterBand')) v.window.visibleTextEditors.forEach(markChapters);
+    }),
+    v.window.onDidChangeVisibleTextEditors((editors) => editors.forEach(markChapters)),
+    v.window.onDidChangeTextEditorVisibleRanges((e) => markChapters(e.textEditor)),
     v.commands.registerCommand('coneditor.protect', protect),
     v.languages.registerDocumentPasteEditProvider(
       { scheme: 'conedit' },
@@ -256,9 +365,17 @@ export function activate(context: v.ExtensionContext) {
         watch: () => new v.Disposable(() => {}),
         stat(uri) {
           const s = session(uri);
-          return { type: v.FileType.File, ctime: 0, mtime: s.time, size: Buffer.byteLength(s.saved) };
+          return {
+            type: v.FileType.File,
+            ctime: 0,
+            mtime: s.time,
+            size: Buffer.byteLength(s.external?.text ?? s.saved),
+          };
         },
-        readFile: (uri) => Buffer.from(session(uri).saved),
+        readFile: (uri) => {
+          const s = session(uri);
+          return Buffer.from(s.external?.text ?? s.saved);
+        },
         async writeFile(uri, data) {
           const s = session(uri);
           const text = Buffer.from(data).toString('utf8');
@@ -278,7 +395,7 @@ export function activate(context: v.ExtensionContext) {
     ),
     v.workspace.onDidChangeTextDocument(async ({ document, contentChanges, reason }) => {
       const s = sessions.get(document.uri.toString());
-      if (!s || !contentChanges.length) return;
+      if (!s || s.external?.changed(document) || !contentChanges.length) return;
       // Change offsets refer to the old document, before any line movements.
       const modified = contentChanges.map((c) =>
         s.binder.chapterAtRange(c.rangeOffset, c.rangeOffset + c.rangeLength),
@@ -311,7 +428,7 @@ export function activate(context: v.ExtensionContext) {
       }
       for (const editor of v.window.visibleTextEditors)
         if (editor.document === document) {
-          markEmpty(editor);
+          markChapters(editor);
           lines.paint(editor);
         }
       if (v.window.activeTextEditor?.document === document) refresh(modified);
@@ -325,9 +442,23 @@ export function activate(context: v.ExtensionContext) {
     }),
     v.window.onDidChangeActiveTextEditor(() => refresh()),
     v.window.onDidChangeTextEditorSelection(() => refresh()),
+    {
+      dispose() {
+        for (const s of sessions.values()) s.external?.dispose();
+      },
+    },
+    v.window.onDidChangeWindowState((e) => {
+      if (e.focused) for (const s of sessions.values()) s.external?.schedule();
+    }),
+    v.workspace.onDidSaveTextDocument((doc) => sessions.get(doc.uri.toString())?.external?.saved()),
+    v.commands.registerCommand('coneditor.reload', () => {
+      const doc = v.window.activeTextEditor?.document;
+      if (doc) sessions.get(doc.uri.toString())?.external?.check(true);
+    }),
     v.workspace.onDidCloseTextDocument((doc) => {
       const s = sessions.get(doc.uri.toString());
       if (!s) return;
+      s.external?.dispose();
       sessions.delete(doc.uri.toString());
       for (const [id, entry] of opened) if (entry === s) opened.delete(id);
     }),
@@ -348,7 +479,7 @@ export function activate(context: v.ExtensionContext) {
       preserveFocus: false,
       selection: new v.Range(p, p),
     });
-    markEmpty(editor);
+    markChapters(editor);
     lines.paint(editor);
     refresh();
     return editor;
@@ -717,6 +848,9 @@ export function activate(context: v.ExtensionContext) {
     });
   if (context.extensionMode !== v.ExtensionMode.Production) {
     context.subscriptions.push(
+      v.commands.registerCommand('coneditor.inspectBands', () =>
+        markChapters(v.window.activeTextEditor!)?.map((r) => r.start.line),
+      ),
       v.commands.registerCommand('coneditor.inspectLines', () => ({
         status: status.text,
         labels: lines
