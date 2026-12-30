@@ -6,6 +6,7 @@ import { discard, inspect, load, records, recover, save, Source } from './io';
 import { decode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
+import { installNavigation } from './navigation';
 
 const digest = (raw: Buffer) => createHash('sha256').update(raw).digest('hex');
 function signature(sources: Source[]) {
@@ -32,6 +33,7 @@ interface Session {
 
 export function activate(context: v.ExtensionContext) {
   const sessions = new Map<string, Session>();
+  const navigation = installNavigation(context, sessions);
   const root = path.join(context.globalStorageUri.fsPath, 'recovery');
   const key = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
   const dirty = (file: string) =>
@@ -79,6 +81,7 @@ export function activate(context: v.ExtensionContext) {
       input,
       async save(bodies, target) {
         save(root, folder, sources, bodies, dirty, undefined, target);
+        navigation(true);
         await remember();
       },
     };
@@ -96,7 +99,10 @@ export function activate(context: v.ExtensionContext) {
     atEnd = false,
     across = false;
   const status = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 20);
-  function refresh() {
+  status.command = 'coneditor.pickChapter';
+  status.tooltip = '章へ移動';
+  function refresh(redraw = false) {
+    navigation(redraw);
     status.hide();
     let start = false,
       end = false,
@@ -107,7 +113,7 @@ export function activate(context: v.ExtensionContext) {
       const { spans, chapters, blocked } = s.binder;
       if (editor !== v.window.activeTextEditor) continue;
       const pos = editor.document.offsetAt(editor.selection.active);
-      const index = spans.findLastIndex((span) => span.start <= pos);
+      const index = s.binder.chapterAtRange(pos, pos);
       for (const selection of editor.selections) {
         const from = editor.document.offsetAt(selection.start),
           to = editor.document.offsetAt(selection.end);
@@ -116,9 +122,17 @@ export function activate(context: v.ExtensionContext) {
         start ||= !blocked && (!span || (selection.isEmpty && from === span.start));
         end ||= !blocked && (!span || (selection.isEmpty && to === span.end));
       }
-      status.text = blocked
-        ? '$(warning) 境界エラー・保存停止'
-        : '$(files) ' + caption(s, index) + '  ' + (index + 1) + '/' + chapters.length;
+      status.text =
+        blocked || index < 0
+          ? '$(warning) 境界エラー・保存停止'
+          : '$(files) ' +
+            caption(s, index) +
+            '  ' +
+            (index + 1) +
+            '/' +
+            chapters.length +
+            '  行 ' +
+            (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1);
       status.show();
     }
     if (start !== atStart)
@@ -245,7 +259,7 @@ export function activate(context: v.ExtensionContext) {
             'ConEditor: 境界を変更したため保存を停止しました。元に戻してください。',
           );
       }
-      refresh();
+      refresh(true);
     }),
     v.workspace.onDidOpenTextDocument((doc) => {
       const s = sessions.get(doc.uri.toString());
@@ -254,8 +268,8 @@ export function activate(context: v.ExtensionContext) {
         void v.window.showWarningMessage('復元された未保存の編集内容は別タブに退避してください。');
       }
     }),
-    v.window.onDidChangeActiveTextEditor(refresh),
-    v.window.onDidChangeTextEditorSelection(refresh),
+    v.window.onDidChangeActiveTextEditor(() => refresh()),
+    v.window.onDidChangeTextEditorSelection(() => refresh()),
     v.workspace.onDidCloseTextDocument((doc) => {
       const s = sessions.get(doc.uri.toString());
       if (!s) return;

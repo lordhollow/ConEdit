@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -25,6 +25,15 @@
     }
   },
   "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "coneditor.chapters",
+          "name": "ConEditor 章一覧",
+          "when": "resourceScheme == conedit"
+        }
+      ]
+    },
     "languages": [
       {
         "id": "coneditor",
@@ -48,6 +57,16 @@
       }
     },
     "commands": [
+      {
+        "command": "coneditor.pickChapter",
+        "title": "ConEditor: 章へ移動",
+        "enablement": "resourceScheme == conedit"
+      },
+      {
+        "command": "coneditor.openOriginal",
+        "title": "ConEditor: 現在の章の元ファイルを開く",
+        "enablement": "resourceScheme == conedit"
+      },
       {
         "command": "coneditor.open",
         "title": "ConEditorで開く"
@@ -73,6 +92,16 @@
     ],
     "menus": {
       "editor/context": [
+        {
+          "command": "coneditor.pickChapter",
+          "when": "resourceScheme == conedit",
+          "group": "navigation@1"
+        },
+        {
+          "command": "coneditor.openOriginal",
+          "when": "resourceScheme == conedit",
+          "group": "navigation@2"
+        },
         {
           "command": "coneditor.open",
           "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",

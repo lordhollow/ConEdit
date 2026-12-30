@@ -1,0 +1,165 @@
+import * as v from 'vscode';
+import * as path from 'node:path';
+import { Binder } from './core';
+import { formats, Source } from './encoding';
+import { chapterInfo, Heading, outline } from './outline';
+
+interface Book {
+  uri: v.Uri;
+  binder: Binder;
+  folder?: string;
+  sources?: Source[];
+}
+interface Row {
+  book: Book;
+  index: number;
+}
+
+function symbols(document: v.TextDocument, book: Book) {
+  const { binder } = book;
+  if (binder.blocked || binder.text !== document.getText()) return [];
+  const bodies = binder.bodies();
+  return binder.spans.map(({ start, end }, i) => {
+    const chapter = binder.chapters[i];
+    const first = document.positionAt(start),
+      last = document.positionAt(end);
+    const parent = new v.DocumentSymbol(
+      chapter.name,
+      '',
+      v.SymbolKind.File,
+      new v.Range(first, last),
+      new v.Range(first, first),
+    );
+    function symbol(h: Heading): v.DocumentSymbol {
+      const selection = document.lineAt(first.line + h.line).range;
+      const range = new v.Range(selection.start, document.lineAt(first.line + h.endLine).range.end);
+      const entry = new v.DocumentSymbol(h.title, '', v.SymbolKind.String, range, selection);
+      entry.children = h.children.map(symbol);
+      return entry;
+    }
+    parent.children = outline(chapter.name, bodies[i]).map(symbol);
+    return parent;
+  });
+}
+
+function item({ book, index }: Row) {
+  const source = book.sources?.[index];
+  const { name, size, dirty } = chapterInfo(book.binder, index, source?.crlf ?? false);
+  const row = new v.TreeItem(name);
+  row.id = book.uri.toString() + '#' + index;
+  row.description = (dirty ? '● ' : '') + size.toLocaleString('ja-JP') + ' 字';
+  row.iconPath = new v.ThemeIcon(dirty ? 'edit' : 'file-text');
+  row.tooltip = [
+    name,
+    dirty ? '未保存' : '保存済み',
+    row.description,
+    ...(source
+      ? [formats[source.encoding].label, source.raw.length.toLocaleString('ja-JP') + ' バイト（保存時）']
+      : []),
+  ].join('\n');
+  row.command = { command: 'coneditor.jump', title: '章の先頭へ移動', arguments: [index, book.uri] };
+  return row;
+}
+
+export function installNavigation(context: v.ExtensionContext, books: ReadonlyMap<string, Book>) {
+  const changed = new v.EventEmitter<void>();
+  let rows: Row[] = [];
+  let current = -1;
+  const view = v.window.createTreeView<Row>('coneditor.chapters', {
+    treeDataProvider: {
+      onDidChangeTreeData: changed.event,
+      getChildren: (parent) => (parent ? [] : rows),
+      getTreeItem: item,
+      getParent: () => undefined,
+    },
+    showCollapseAll: false,
+  });
+
+  function reveal() {
+    const row = rows[current];
+    if (view.visible && row)
+      void view.reveal(row, { select: true, focus: false }).then(undefined, () => {});
+  }
+  function update(redraw = false) {
+    const editor = v.window.activeTextEditor;
+    const book = editor && books.get(editor.document.uri.toString());
+    const active = book && !book.binder.blocked ? book : undefined;
+    const switched = active !== rows[0]?.book;
+    if (switched) rows = active ? active.binder.chapters.map((_, index) => ({ book: active, index })) : [];
+    if (switched || redraw) changed.fire();
+    const offset = editor?.document.offsetAt(editor.selection.active);
+    const index = active && offset !== undefined ? active.binder.chapterAtRange(offset, offset) : -1;
+    if (switched || current !== index) {
+      current = index;
+      reveal();
+    }
+  }
+  async function jump(index: number, uri?: v.Uri) {
+    const editor = v.window.activeTextEditor;
+    const book = editor && books.get(editor.document.uri.toString());
+    if (!editor || !book || book.binder.blocked || (uri && uri.toString() !== book.uri.toString())) return;
+    const span = book.binder.spans[index];
+    if (!span) return;
+    const pos = editor.document.positionAt(span.start);
+    await v.window.showTextDocument(editor.document, {
+      viewColumn: editor.viewColumn,
+      preview: false,
+      selection: new v.Range(pos, pos),
+    });
+  }
+  async function pick() {
+    const choices = rows.map((row) => {
+      const entry = item(row);
+      return { label: entry.label as string, description: String(entry.description), row };
+    });
+    const result = await v.window.showQuickPick(choices, { title: '章へ移動' });
+    if (result) await jump(result.row.index, result.row.book.uri);
+  }
+  async function original() {
+    const editor = v.window.activeTextEditor;
+    const book = editor && books.get(editor.document.uri.toString());
+    if (!editor || !book?.folder || !book.sources || book.binder.blocked) return;
+    const pos = editor.selection.active;
+    const index = book.binder.chapterAtRange(editor.document.offsetAt(pos), editor.document.offsetAt(pos));
+    if (index < 0) return;
+    const source = book.sources[index];
+    const uri = v.Uri.file(path.join(book.folder, source.name));
+    const encoding = {
+      cp932: 'shiftjis',
+      eucjp: 'eucjp',
+      utf8bom: 'utf8',
+      utf8: 'utf8',
+      utf16le: 'utf16le',
+      utf16be: 'utf16be',
+    }[source.encoding];
+    const start = editor.document.positionAt(book.binder.spans[index].start);
+    const local = new v.Position(pos.line - start.line, pos.character);
+    const existing = v.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    const doc = existing?.isDirty ? existing : await v.workspace.openTextDocument(uri, { encoding });
+    const target = doc.validatePosition(local);
+    await v.window.showTextDocument(doc, { preview: false, selection: new v.Range(target, target) });
+    if (doc.isDirty || chapterInfo(book.binder, index, source.crlf).dirty)
+      v.window.setStatusBarMessage(
+        'ConEditor: 未保存の変更があるため、元ファイルと行位置が異なる場合があります。',
+        5000,
+      );
+  }
+  context.subscriptions.push(
+    view,
+    changed,
+    view.onDidChangeVisibility(reveal),
+    v.commands.registerCommand('coneditor.jump', jump),
+    v.commands.registerCommand('coneditor.pickChapter', pick),
+    v.commands.registerCommand('coneditor.openOriginal', original),
+    v.languages.registerDocumentSymbolProvider(
+      { scheme: 'conedit' },
+      {
+        provideDocumentSymbols(document) {
+          const book = books.get(document.uri.toString());
+          return book ? symbols(document, book) : [];
+        },
+      },
+    ),
+  );
+  return update;
+}

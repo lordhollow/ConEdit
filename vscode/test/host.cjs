@@ -121,8 +121,35 @@ exports.run = async function () {
     await mixed.edit((b) => b.insert(new v.Position(0, 3), '日本語'));
     assert.ok(await mixed.document.save());
     assert.equal(fs.readFileSync(jp).toString('hex'), '93fa967b8cea93fa967b8cea');
+    await v.commands.executeCommand('coneditor.openOriginal');
+    assert.equal(v.window.activeTextEditor.document.uri.toString(), v.Uri.file(jp).toString());
+    assert.equal(v.window.activeTextEditor.document.getText(), '日本語日本語');
+    const chapter = (i) => path.join(dir, '目次' + i + '.txt');
+    fs.writeFileSync(chapter(1), '!第一部\n* 一章\n**第一節\n本文');
+    fs.writeFileSync(chapter(2), '* 二章\n二行目');
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(chapter(1)));
+    const nav = v.window.activeTextEditor;
+    await v.commands.executeCommand('coneditor.chapters.focus');
+    await v.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    const outline = () =>
+      v.commands.executeCommand('vscode.executeDocumentSymbolProvider', nav.document.uri);
+    const initial = await outline();
+    assert.equal(initial.length, 2);
+    assert.equal(initial[0].children[0].children[0].children[0].name, '第一節');
+    assert.equal(initial[1].selectionRange.start.line, 4);
+    await nav.edit((b) => b.insert(new v.Position(0, 0), '前書き\n'));
+    assert.equal((await outline())[1].selectionRange.start.line, 5);
+    await v.commands.executeCommand('coneditor.jump', 1);
+    assert.equal(v.window.activeTextEditor.selection.active.line, 5);
+    assert.ok(await nav.document.save());
+    nav.selection = new v.Selection(6, 1, 6, 1);
+    await v.commands.executeCommand('coneditor.openOriginal');
+    assert.equal(v.window.activeTextEditor.document.uri.toString(), v.Uri.file(chapter(2)).toString());
+    assert.equal(v.window.activeTextEditor.selection.active.line, 1);
+    assert.equal(v.window.activeTextEditor.selection.active.character, 1);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    await v.commands.executeCommand('workbench.action.closeAllEditors');
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
   console.log('ConEditor host tests PASS');
 };

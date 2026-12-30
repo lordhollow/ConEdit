@@ -3,14 +3,25 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { encode, Source } from './encoding';
 
+const markdown = new MarkdownIt('commonmark');
+export function markdownHeadings(text: string) {
+  const tokens = markdown.parse(text, {});
+  return tokens.flatMap((t, i) => {
+    if (t.type !== 'heading_open' || t.level !== 0 || !t.map) return [];
+    const level = Number(t.tag.slice(1));
+    return [
+      { line: t.map[0], level, title: tokens[i + 1].content.replace(/\s+/g, ' ').trim() || '(無題)' },
+    ];
+  });
+}
+
 export function splitMarkdown(text: string, level: number) {
   if (!Number.isInteger(level) || level < 1 || level > 6) throw Error('H1 ～ H6 を選択してください。');
   const offsets = [0];
   for (const match of text.matchAll(/\n/g)) offsets.push(match.index + 1);
-  const tokens = new MarkdownIt('commonmark').parse(text, {});
-  const cuts = tokens
-    .filter((t) => t.type === 'heading_open' && t.level === 0 && t.tag === 'h' + level)
-    .map((t) => offsets[t.map![0]]);
+  const cuts = markdownHeadings(text)
+    .filter((h) => h.level === level)
+    .map((h) => offsets[h.line]);
   if (!cuts.length) throw Error('本文中に H' + level + ' の見出しが見つかりません。');
   if (cuts[0] !== 0) cuts.unshift(0);
   return cuts.map((start, i) => text.slice(start, cuts[i + 1]));
