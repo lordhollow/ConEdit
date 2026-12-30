@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { Binder, ordered, series } from './core';
-import { OrderFormat, orderFormat, orderSnapshot, readOrder } from './io';
+import { OrderFormat, orderFormat, orderSnapshot, readOrder, validOrderEntry } from './io';
 
 export function nextName(folder: string, names: string[], anchor?: string) {
   const ext = path.extname(names[0]);
@@ -104,9 +104,8 @@ function xmlBytes(names: string[]) {
 }
 
 function orderBytes(names: string[], format: OrderFormat) {
+  if (!names.every(validOrderEntry)) throw Error('変換できないファイル名があります。');
   if (format === 'xml') return xmlBytes(names);
-  if (names.some((n) => !n || /[\\/\r\n\0]/.test(n) || n === '.' || n === '..'))
-    throw Error('変換できないファイル名があります。');
   return Buffer.from(JSON.stringify(names, null, 2) + '\n');
 }
 function replaceOrder(file: string, tmp: string, original?: Buffer) {

@@ -55,7 +55,7 @@ test('invalid JSON and concurrent edits never silently replace order', (t) => {
   const other = prepareMigration(folder, 'xml', 'json', names);
   fs.appendFileSync(xml, ' ');
   assert.throws(() => other.write());
-  for (const bad of ['{', '{}', '[1]', '["../a"]', '[""]', '[null]']) {
+  for (const bad of ['{', '{}', '[1]', '["../a"]', '[""]', '[null]', '["\\u0001"]', '["\\ud800"]']) {
     fs.writeFileSync(json, bad);
     assert.throws(() => load(folder), /order.json/);
   }

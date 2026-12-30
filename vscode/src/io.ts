@@ -24,24 +24,32 @@ export function orderSnapshot(file: string) {
   return fs.readFileSync(file);
 }
 
+export function validOrderEntry(n: unknown): n is string {
+  return (
+    typeof n === 'string' &&
+    n.length > 0 &&
+    n !== '.' &&
+    n !== '..' &&
+    !/[\\/\u0000-\u001f\uD800-\uDFFF\uFFFE\uFFFF]/u.test(n)
+  );
+}
+
 export function readOrder(folder: string, format: OrderFormat = orderFormat(folder)) {
   const raw = orderSnapshot(path.join(folder, 'order.' + format));
   if (!raw) return [];
-  const xml = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
   if (format === 'json') {
     let names: unknown;
     try {
-      names = JSON.parse(xml);
+      names = JSON.parse(text);
     } catch {
       throw Error('order.json の構文を確認してください。');
     }
-    if (
-      !Array.isArray(names) ||
-      names.some((n) => typeof n !== 'string' || !n || /[\\/\r\n\0]/.test(n) || n === '.' || n === '..')
-    )
+    if (!Array.isArray(names) || !names.every(validOrderEntry))
       throw Error('order.json はファイル名の文字列を並べた配列にしてください。');
     return names as string[];
   }
+  const xml = text;
   if (/<!DOCTYPE/i.test(xml) || XMLValidator.validate(xml) !== true)
     throw Error('order.xml を確認してください。');
   const data = new XMLParser({

@@ -235,6 +235,7 @@ exports.run = async function () {
       const editor = v.window.activeTextEditor;
       const line = editor.selection.active.line;
       assert.equal(editor.document.lineAt(line).text, '');
+      assert.equal((await inspect()).labels[line], '1');
       assert.equal(fs.readFileSync(name(number), 'utf8'), '');
       const text = '新しい章' + number;
       await v.commands.executeCommand('type', { text });
@@ -249,11 +250,21 @@ exports.run = async function () {
       assert.ok(await editor.document.save());
       assert.equal(fs.readFileSync(name(number), 'utf8'), text);
     }
+    await settings.update('lineNumbers', 'chapter', v.ConfigurationTarget.Global);
     await typeInNewChapter('insert', 11);
     assert.equal(v.window.activeTextEditor.document.lineAt(2).text, '新しい章11');
     await typeInNewChapter('append', 12);
     const appended = v.window.activeTextEditor;
     assert.equal(appended.selection.active.line, appended.document.lineCount - 1);
+    const tail = appended.selection.active.line;
+    await appended.edit((b) => b.insert(new v.Position(tail, 0), '長文\n'.repeat(500)));
+    const last = appended.document.lineCount - 1;
+    appended.revealRange(new v.Range(last, 0, last, 0), v.TextEditorRevealType.InCenter);
+    for (let i = 0; i < 40 && (await inspect()).labels.at(-1) !== '501'; i++)
+      await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await inspect()).labels.at(-1), '501');
+    assert.ok(await appended.document.save());
+    await settings.update('lineNumbers', priorMode, v.ConfigurationTarget.Global);
   } finally {
     await v.commands.executeCommand('workbench.action.closeAllEditors');
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

@@ -1,0 +1,43 @@
+const v = require('vscode'),
+  fs = require('node:fs'),
+  path = require('node:path'),
+  assert = require('node:assert/strict');
+exports.run = async () => {
+  const dir = process.env.CONEDITOR_RELEASE;
+  assert.equal(path.relative(path.join(__dirname, '../.host'), path.dirname(dir)), '');
+  assert.match(path.basename(dir), /^release-[a-f0-9-]+$/);
+  const ext = v.extensions.getExtension('lordhollow.coneditor');
+  assert.equal(ext.packageJSON.version, require('../package.json').version);
+  assert.equal(path.relative(path.join(dir, 'extensions'), path.dirname(ext.extensionPath)), '');
+  const folder = path.join(dir, 'fixture');
+  const file = (n) => path.join(folder, n);
+  const second = fs.existsSync(folder);
+  if (!second) {
+    fs.mkdirSync(folder);
+    fs.writeFileSync(file('章1.txt'), '一');
+    fs.writeFileSync(file('章2.txt'), '二\r\n末尾');
+    fs.writeFileSync(file('order.json'), '["章2.txt","章1.txt"]');
+    fs.writeFileSync(file('order.xml'), '<ArrayOfString><string>章1.txt</string></ArrayOfString>');
+  }
+  await ext.activate();
+  await v.commands.executeCommand('coneditor.open', v.Uri.file(file('章1.txt')));
+  const editor = v.window.activeTextEditor,
+    d = editor.document;
+  assert.equal(d.uri.scheme, 'conedit');
+  assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.Off);
+  if (!second) {
+    assert.equal(d.getText(), '二\n末尾\n一');
+    await editor.edit((b) => b.insert(editor.selection.active, '追記'));
+    assert.ok(await d.save());
+    await v.commands.executeCommand('coneditor.up');
+  } else assert.equal(d.getText(), '追記一\n二\n末尾');
+  assert.equal(fs.readFileSync(file('章2.txt'), 'utf8'), '二\r\n末尾');
+  assert.equal(fs.readFileSync(file('章1.txt'), 'utf8'), '追記一');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file('order.json'), 'utf8')), ['章1.txt', '章2.txt']);
+  assert.equal(
+    fs.readFileSync(file('order.xml'), 'utf8'),
+    '<ArrayOfString><string>章1.txt</string></ArrayOfString>',
+  );
+  await v.commands.executeCommand('workbench.action.closeAllEditors');
+  fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');
+};
