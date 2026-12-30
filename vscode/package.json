@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -42,7 +42,9 @@
         "files.trimFinalNewlines": false,
         "files.insertFinalNewline": false,
         "editor.formatOnSave": false,
-        "files.encoding": "utf8"
+        "files.encoding": "utf8",
+        "editor.codeLens": true,
+        "files.eol": "\n"
       }
     },
     "commands": [
@@ -57,31 +59,78 @@
       {
         "command": "coneditor.recover",
         "title": "ConEditor: 中断した保存を確認"
+      },
+      {
+        "command": "coneditor.unify",
+        "title": "ConEditor: 文字コードを統一して保存",
+        "enablement": "resourceScheme == conedit"
+      },
+      {
+        "command": "coneditor.split",
+        "title": "ConEditor: Markdown 見出しで分割",
+        "enablement": "resourceScheme == file"
       }
     ],
     "menus": {
       "editor/context": [
         {
           "command": "coneditor.open",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.txt$/i",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",
           "group": "navigation@3"
+        },
+        {
+          "command": "coneditor.split",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",
+          "group": "navigation@4"
+        },
+        {
+          "command": "coneditor.unify",
+          "when": "resourceScheme == conedit",
+          "group": "navigation@4"
         }
       ],
       "editor/title/context": [
         {
           "command": "coneditor.open",
-          "when": "resourceScheme == file && resourceExtname =~ /^\\.txt$/i",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",
           "group": "navigation@3"
+        },
+        {
+          "command": "coneditor.split",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",
+          "group": "navigation@4"
+        },
+        {
+          "command": "coneditor.unify",
+          "when": "resourceScheme == conedit",
+          "group": "navigation@4"
         }
       ],
       "explorer/context": [
         {
           "command": "coneditor.open",
-          "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.txt$/i)",
+          "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.(txt|md)$/i)",
           "group": "navigation@3"
+        },
+        {
+          "command": "coneditor.split",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(txt|md)$/i",
+          "group": "navigation@4"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "coneditor.protect",
+        "key": "backspace",
+        "when": "editorTextFocus && resourceScheme == conedit && coneditor.atStart"
+      },
+      {
+        "command": "coneditor.protect",
+        "key": "delete",
+        "when": "editorTextFocus && resourceScheme == conedit && coneditor.atEnd"
+      }
+    ]
   },
   "scripts": {
     "build": "tsc && esbuild src/extension.ts --bundle --external:vscode --platform=node --outfile=dist/extension.js",
@@ -89,9 +138,12 @@
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
   },
   "dependencies": {
-    "fast-xml-parser": "^5.3.0"
+    "fast-xml-parser": "^5.3.0",
+    "iconv-lite": "^1.1.0",
+    "markdown-it": "^15.3.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@types/node": "^22",
     "@types/vscode": "1.100.0",
     "@vscode/vsce": "^3.6.0",

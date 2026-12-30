@@ -3,14 +3,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Binder } from './core';
 import * as path from 'node:path';
 import { discard, inspect, load, records, recover, save, Source } from './io';
+import { decode, Encoding, encodings, formats } from './encoding';
+import { exportParts, splitMarkdown } from './markdown';
+import * as fs from 'node:fs';
 
+const digest = (raw: Buffer) => createHash('sha256').update(raw).digest('hex');
 function signature(sources: Source[]) {
-  return sources.map((s) => [s.name, createHash('sha256').update(s.raw).digest('hex')]);
+  return sources.map((s) => [s.name, digest(s.raw)]);
 }
 interface Bookmark {
   uri: string;
   input: string;
   files: string[][];
+  folder?: string;
+  encodings?: Encoding[];
 }
 
 interface Session {
@@ -18,7 +24,10 @@ interface Session {
   uri: v.Uri;
   time: number;
   saved: string;
-  save: (bodies: string[]) => Promise<void>;
+  sources?: Source[];
+  folder?: string;
+  input?: string;
+  save: (bodies: string[], target?: Encoding) => Promise<void>;
 }
 
 export function activate(context: v.ExtensionContext) {
@@ -31,13 +40,31 @@ export function activate(context: v.ExtensionContext) {
     );
   const opened = new Map<string, Session>();
   const bookmarks = () => context.workspaceState.get<Bookmark[]>('recent', []);
+  function readGroup(input: string, forced?: Encoding) {
+    const previous = bookmarks();
+    return load(input, (folder, name, raw) => {
+      if (forced) return forced;
+      const hash = digest(raw);
+      for (const b of previous) {
+        if (b.folder !== folder || !b.encodings) continue;
+        const i = b.files.findIndex(([file]) => file === name);
+        if (i >= 0) return b.files[i][1] === hash ? b.encodings[i] : undefined;
+      }
+    });
+  }
   const sessionId = (folder: string, sources: Source[]) =>
     JSON.stringify([folder, ...sources.map((c) => c.name)]);
   function bind(uri: v.Uri, input: string, folder: string, sources: Source[]) {
     const binder = new Binder(sources);
     const remember = () =>
       context.workspaceState.update('recent', [
-        { uri: uri.toString(), input, files: signature(sources) },
+        {
+          uri: uri.toString(),
+          input,
+          folder,
+          files: signature(sources),
+          encodings: sources.map((c) => c.encoding),
+        },
         ...bookmarks()
           .filter((b) => b.uri !== uri.toString())
           .slice(0, 19),
@@ -47,8 +74,11 @@ export function activate(context: v.ExtensionContext) {
       binder,
       saved: binder.text,
       time: Date.now(),
-      async save(bodies) {
-        save(root, folder, sources, bodies, dirty);
+      sources,
+      folder,
+      input,
+      async save(bodies, target) {
+        save(root, folder, sources, bodies, dirty, undefined, target);
         await remember();
       },
     };
@@ -57,40 +87,47 @@ export function activate(context: v.ExtensionContext) {
     return { s, remember };
   }
   const events = new v.EventEmitter<v.FileChangeEvent[]>();
-  const border = v.window.createTextEditorDecorationType({
-    isWholeLine: true,
-    fontWeight: 'bold',
-    backgroundColor: new v.ThemeColor('editor.rangeHighlightBackground'),
-    color: new v.ThemeColor('textLink.foreground'),
-  });
+  const lenses = new v.EventEmitter<void>();
+  function caption(s: Session, i: number) {
+    const source = s.sources?.[i];
+    return '《' + s.binder.chapters[i].name + '》' + (source ? '  ' + formats[source.encoding].label : '');
+  }
+  let atStart = false,
+    atEnd = false;
   const status = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 20);
   function refresh() {
     status.hide();
+    let start = false,
+      end = false;
     for (const editor of v.window.visibleTextEditors) {
       const s = sessions.get(editor.document.uri.toString());
       if (!s) continue;
       const { spans, chapters, blocked } = s.binder;
-      editor.setDecorations(
-        border,
-        blocked
-          ? []
-          : spans.map((span) => editor.document.lineAt(editor.document.positionAt(span.header)).range),
-      );
       if (editor !== v.window.activeTextEditor) continue;
       const pos = editor.document.offsetAt(editor.selection.active);
-      const index = spans.findLastIndex((span) => span.header <= pos);
+      const index = spans.findLastIndex((span) => span.start <= pos);
+      for (const selection of editor.selections) {
+        const from = editor.document.offsetAt(selection.start),
+          to = editor.document.offsetAt(selection.end);
+        const span = spans.find((x) => x.start <= from && x.end >= to);
+        start ||= !blocked && (!span || (selection.isEmpty && from === span.start));
+        end ||= !blocked && (!span || (selection.isEmpty && to === span.end));
+      }
       status.text = blocked
         ? '$(warning) 境界エラー・保存停止'
-        : '$(files) ' + chapters[index].name + '  ' + (index + 1) + '/' + chapters.length;
+        : '$(files) ' + caption(s, index) + '  ' + (index + 1) + '/' + chapters.length;
       status.show();
     }
+    if (start !== atStart)
+      void v.commands.executeCommand('setContext', 'coneditor.atStart', (atStart = start));
+    if (end !== atEnd) void v.commands.executeCommand('setContext', 'coneditor.atEnd', (atEnd = end));
   }
   function session(uri: v.Uri) {
     const s = sessions.get(uri.toString());
     if (s) return s;
     const previous = bookmarks().find((b) => b.uri === uri.toString());
     if (!previous) throw v.FileSystemError.FileNotFound('ConEditor で開き直してください。');
-    const { folder, sources } = load(previous.input);
+    const { folder, sources } = readGroup(previous.input);
     if (JSON.stringify(previous.files) !== JSON.stringify(signature(sources)))
       throw v.FileSystemError.Unavailable(
         '元ファイルが変化しました。未保存の内容は退避してから開き直してください。',
@@ -102,7 +139,29 @@ export function activate(context: v.ExtensionContext) {
   };
   context.subscriptions.push(
     events,
-    border,
+    lenses,
+    v.commands.registerCommand('coneditor.protect', () =>
+      v.window.setStatusBarMessage('ConEditor: ファイル境界は削除できません。', 1800),
+    ),
+    v.languages.registerCodeLensProvider(
+      { scheme: 'conedit' },
+      {
+        onDidChangeCodeLenses: lenses.event,
+        provideCodeLenses(document) {
+          const s = sessions.get(document.uri.toString());
+          if (!s || s.binder.blocked) return [];
+          return s.binder.spans.map(({ start }, i) => {
+            const p = document.positionAt(start);
+            return new v.CodeLens(new v.Range(p, p), {
+              title: caption(s, i),
+              command: s.sources ? 'coneditor.reinterpret' : '',
+              arguments: [document.uri, i],
+              tooltip: 'この章の文字コードを指定して読み直す',
+            });
+          });
+        },
+      },
+    ),
     status,
     v.workspace.registerFileSystemProvider(
       'conedit',
@@ -164,35 +223,144 @@ export function activate(context: v.ExtensionContext) {
   );
 
   async function focus(s: Session, index: number) {
-    const doc = await v.workspace.openTextDocument(s.uri, { encoding: 'utf8' });
+    const doc =
+      v.workspace.textDocuments.find((d) => d.uri.toString() === s.uri.toString()) ??
+      (await v.workspace.openTextDocument(s.uri, { encoding: 'utf8' }));
     const p = doc.positionAt(s.binder.spans[index].start);
     await v.window.showTextDocument(doc, { preview: false, selection: new v.Range(p, p) });
     refresh();
   }
   async function show(binder: Binder, save: Session['save'], title: string, index = 0) {
-    const uri = v.Uri.from({ scheme: 'conedit', path: '/' + randomUUID() + '/' + title + '.txt' });
+    const uri = v.Uri.from({ scheme: 'conedit', path: '/' + randomUUID() + '/' + title + '.conedit' });
     const s = { uri, binder, save, saved: binder.text, time: Date.now() };
     sessions.set(uri.toString(), s);
     await focus(s, index);
     return s;
   }
-  async function open(input?: v.Uri) {
+  async function open(input?: v.Uri, forced?: Encoding) {
     const target = input ?? v.window.activeTextEditor?.document.uri;
-    if (target?.scheme !== 'file') throw Error('ローカルの .txt またはフォルダーを選択してください。');
-    const { folder, sources, index, warning } = load(target.fsPath);
+    if (target?.scheme !== 'file') throw Error('ローカルの .txt、.md またはフォルダーを選択してください。');
+    const { folder, sources, index, warning } = readGroup(target.fsPath, forced);
     const id = sessionId(folder, sources);
     const existing = opened.get(id);
     if (existing) return focus(existing, index);
     const unsaved = sources.find((c) => dirty(path.join(folder, c.name)));
     if (unsaved) throw Error(unsaved.name + ' の未保存の変更を先に保存してください。');
     if (warning) void v.window.showWarningMessage('order.xml に重複または存在しないファイルがあります。');
+    await present(target.fsPath, folder, sources, index);
+  }
+  async function present(input: string, folder: string, sources: Source[], index: number) {
     const uri = v.Uri.from({
       scheme: 'conedit',
       path: '/' + randomUUID() + '/ConEditor - ' + path.basename(folder) + '.conedit',
     });
-    const { s, remember } = bind(uri, target.fsPath, folder, sources);
+    const { s, remember } = bind(uri, input, folder, sources);
     await remember();
     await focus(s, index);
+  }
+  async function reinterpret(uri: v.Uri, index: number) {
+    const s = session(uri);
+    const doc = v.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+    if (!doc || !s.input || !s.folder || !s.sources) return;
+    if (doc.isDirty) throw Error('再読込の前に変更を保存するか退避してください。');
+    const source = s.sources[index];
+    const choices = encodings.flatMap((id) => {
+      if (formats[id].prefix !== formats[source.encoding].prefix) return [];
+      try {
+        const candidate = decode(source.raw, source.name, id);
+        return [
+          {
+            label: formats[id].label,
+            description: id === source.encoding ? '現在' : '',
+            detail: candidate.body.slice(0, 120),
+            candidate,
+          },
+        ];
+      } catch {
+        return [];
+      }
+    });
+    const pick = await v.window.showQuickPick(choices, {
+      title: source.name + ' の読み込み文字コード（ファイル変更なし）',
+    });
+    if (!pick || pick.candidate.encoding === source.encoding) return;
+    if (doc.isDirty || doc.isClosed || !source.raw.equals(pick.candidate.raw))
+      throw Error('対象が変わりました。');
+    const { sources } = readGroup(s.input);
+    if (JSON.stringify(signature(sources)) !== JSON.stringify(signature(s.sources)))
+      throw Error('元ファイルが変更されました。開き直してください。');
+    sources[index] = pick.candidate;
+    const tab = v.window.tabGroups.all
+      .flatMap((g) => g.tabs)
+      .find((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === uri.toString());
+    await present(s.input, s.folder, sources, index);
+    if (tab && !tab.isDirty) await v.window.tabGroups.close(tab, true);
+  }
+  async function unify() {
+    const doc = v.window.activeTextEditor?.document;
+    const s = doc && sessions.get(doc.uri.toString());
+    if (!doc || !s?.sources) throw Error('結合タブで実行してください。');
+    const version = doc.version;
+    const bodies = s.binder.verify(doc.getText());
+    const choice = await v.window.showQuickPick(
+      encodings.map((id) => ({ label: formats[id].label, id })),
+      { title: 'すべての章の保存文字コードを選択' },
+    );
+    if (!choice) return;
+    const detail = s.sources.map((c) => c.name + '  ' + formats[c.encoding].label).join('\n');
+    if (
+      !(await v.window.showWarningMessage(
+        s.sources.length + ' 件を ' + choice.label + ' に統一し、編集中の内容も保存しますか？',
+        { modal: true, detail: s.folder + '\n' + detail },
+        '統一して保存',
+      ))
+    )
+      return;
+    if (doc.isClosed || doc.version !== version) throw Error('文書が変わりました。再実行してください。');
+    await s.save(bodies, choice.id);
+    lenses.fire();
+    refresh();
+    if (doc.isDirty && doc.version === version && !(await doc.save()))
+      throw Error('変換済みです。タブの保存状態を確認してください。');
+    void v.window.showInformationMessage(choice.label + ' に統一しました。');
+  }
+  async function split(input?: v.Uri) {
+    const uri = input ?? v.window.activeTextEditor?.document.uri;
+    if (uri?.scheme !== 'file' || !/\.(md|txt)$/i.test(uri.fsPath))
+      throw Error('分割元の .md または .txt を選んでください。');
+    const file = uri.fsPath;
+    if (dirty(file)) throw Error('分割元を先に保存してください。');
+    const source = decode(fs.readFileSync(file), path.basename(file));
+    const level = await v.window.showQuickPick(
+      [1, 2, 3, 4, 5, 6].map((n) => ({ label: 'H' + n, description: '#'.repeat(n) + ' 見出し', n })),
+      { title: 'このレベルの見出しの直前で分割' },
+    );
+    if (!level) return;
+    const parts = splitMarkdown(source.body, level.n);
+    const name = await v.window.showInputBox({
+      title: parts.length + ' ファイルの出力先（元ファイルと同じ場所に新規作成）',
+      value: path.parse(file).name + '-split',
+      validateInput: (x) =>
+        !x.trim() || /[\\/:*?"<>|]|[. ]$/.test(x) ? '新規フォルダー名を入力してください。' : undefined,
+    });
+    if (!name) return;
+    const folder = path.join(path.dirname(file), name);
+    if (fs.existsSync(folder)) throw Error('出力先が既に存在します。別の名前を選択してください。');
+    const detail = parts
+      .map((part, i) => String(i + 1) + '. ' + part.split('\n', 1)[0].slice(0, 60))
+      .join('\n');
+    if (
+      !(await v.window.showInformationMessage(
+        folder + ' に ' + parts.length + ' 件を作成しますか？',
+        { modal: true, detail },
+        '分割する',
+      ))
+    )
+      return;
+    if (dirty(file) || !fs.readFileSync(file).equals(source.raw))
+      throw Error('分割元が変わりました。再実行してください。');
+    const files = exportParts(source, parts, folder);
+    await open(v.Uri.file(files[0]), source.encoding);
   }
   async function review() {
     const pending = records(root);
@@ -219,7 +387,12 @@ export function activate(context: v.ExtensionContext) {
         if (entry) {
           const before = await v.workspace.openTextDocument({ content: entry.job.before.toString('utf8') });
           const after = await v.workspace.openTextDocument({ content: entry.job.after.toString('utf8') });
-          await v.commands.executeCommand('vscode.diff', before.uri, after.uri, entry.label + '  保存前 ↔ 保存予定');
+          await v.commands.executeCommand(
+            'vscode.diff',
+            before.uri,
+            after.uri,
+            entry.label + '  保存前 ↔ 保存予定',
+          );
         }
       }
       if (action === '記録を表示')
@@ -228,7 +401,10 @@ export function activate(context: v.ExtensionContext) {
     }
   }
   context.subscriptions.push(
-    v.commands.registerCommand('coneditor.open', open),
+    v.commands.registerCommand('coneditor.open', (uri?: v.Uri) => open(uri)),
+    v.commands.registerCommand('coneditor.reinterpret', reinterpret),
+    v.commands.registerCommand('coneditor.unify', unify),
+    v.commands.registerCommand('coneditor.split', split),
     v.commands.registerCommand('coneditor.recover', review),
     v.window.registerUriHandler({
       async handleUri(uri) {

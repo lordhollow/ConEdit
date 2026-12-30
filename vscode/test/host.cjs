@@ -14,7 +14,11 @@ exports.run = async function () {
   assert.equal(await d.save(), true);
   assert.equal(s.saved, d.getText());
   assert.deepEqual(s.binder.bodies(), ['一章追加', '', '😀三章']);
-  await editor.edit((b) => b.delete(d.lineAt(2).rangeIncludingLineBreak));
+  assert.equal(d.getText(), '一章追加\n\n😀三章');
+  const labels = await v.commands.executeCommand('vscode.executeCodeLensProvider', d.uri);
+  assert.equal(labels.length, 3);
+  assert.equal(labels[1].command.title, '《1.txt》');
+  await editor.edit((b) => b.delete(d.lineAt(1).rangeIncludingLineBreak));
   assert.ok(s.binder.blocked);
   await assert.rejects(v.workspace.fs.writeFile(d.uri, Buffer.from(d.getText())));
   await v.commands.executeCommand('undo');
@@ -36,14 +40,14 @@ exports.run = async function () {
     const e = v.window.activeTextEditor;
     assert.equal(e.document.uri.scheme, 'conedit');
     assert.equal(e.document.languageId, 'coneditor');
-    assert.equal(e.selection.active.line, 4);
-    assert.equal(e.document.lineAt(6).text, '《本文10.txt》');
+    assert.equal(e.selection.active.line, 2);
+    assert.equal(e.document.lineAt(4).text, '章10');
     await e.edit((b) => b.insert(e.selection.active, '追加\n'));
     assert.equal(await e.document.save(), true);
     assert.equal(fs.readFileSync(name(2), 'utf8'), '追加\r\n章2\r\n行末');
     await v.commands.executeCommand('coneditor.open', v.Uri.file(name(10)));
     assert.equal(v.window.activeTextEditor.document.uri.toString(), e.document.uri.toString());
-    assert.equal(v.window.activeTextEditor.selection.active.line, 8);
+    assert.equal(v.window.activeTextEditor.selection.active.line, 5);
     if (process.env.CONEDITOR_TEST_AUTOSAVE === 'yes') {
       const config = v.workspace.getConfiguration('files');
       const prior = config.inspect('autoSave').globalValue;
@@ -61,6 +65,18 @@ exports.run = async function () {
     await v.commands.executeCommand('workbench.action.closeAllEditors');
     const reopened = await v.workspace.openTextDocument(uri);
     assert.match(reopened.getText(), /追加/);
+    const jp = path.join(dir, '章1.md');
+    fs.writeFileSync(jp, Buffer.from('93fa967b8cea', 'hex'));
+    fs.writeFileSync(path.join(dir, '章2.md'), '次の章');
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(jp));
+    const mixed = v.window.activeTextEditor;
+    assert.equal(mixed.document.getText(), '日本語\n次の章');
+    const captions = await v.commands.executeCommand('vscode.executeCodeLensProvider', mixed.document.uri);
+    assert.match(captions[0].command.title, /CP932/);
+    assert.match(captions[1].command.title, /UTF-8/);
+    await mixed.edit((b) => b.insert(new v.Position(0, 3), '日本語'));
+    assert.ok(await mixed.document.save());
+    assert.equal(fs.readFileSync(jp).toString('hex'), '93fa967b8cea93fa967b8cea');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

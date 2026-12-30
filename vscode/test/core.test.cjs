@@ -18,7 +18,7 @@ test('round trip and simultaneous edits including empty file', () => {
 test('reject moving boundaries, even with same header count, allow undo', () => {
   const b = sample(),
     original = b.text;
-  const moved = original.replace('《1.txt》\n\n', '\n《1.txt》\n');
+  const moved = original.replace('\n《1.txt》', '《1.txt》\n');
   b.change([{ rangeOffset: 0, rangeLength: original.length, text: moved }], moved);
   assert.throws(() => b.verify(moved));
   assert.throws(() => b.verify(original));

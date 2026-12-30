@@ -18,9 +18,13 @@ export function series(name: string) {
 
 export function ordered(names: string[], specified: string[], anchor?: string) {
   const key = series(anchor ?? '');
+  const markdown = anchor && /\.md$/i.test(anchor);
   const files = names.filter((name) => {
     const parts = series(name);
-    return /\.txt$/i.test(name) && (!key || (parts && parts[0] === key[0] && parts[1] === key[1]));
+    return (
+      (markdown ? /\.md$/i : /\.txt$/i).test(name) &&
+      (!key || (parts && parts[0] === key[0] && parts[1] === key[1]))
+    );
   });
   const lookup = new Map(files.map((n) => [n.toUpperCase(), n]));
   if (lookup.size !== files.length) throw Error('大文字と小文字だけが異なるファイルがあります。');
@@ -40,7 +44,7 @@ export function ordered(names: string[], specified: string[], anchor?: string) {
 
 export class Binder {
   text = '';
-  spans: { start: number; end: number; header: number }[] = [];
+  spans: { start: number; end: number }[] = [];
   blocked = false;
 
   constructor(readonly chapters: Chapter[]) {
@@ -50,13 +54,11 @@ export class Binder {
   private render(bodies: string[]) {
     this.text = '';
     this.spans = bodies.map((body, i) => {
-      const header = this.text.length;
-      this.text += '《' + this.chapters[i].name + '》\n';
+      if (i) this.text += '\n';
       const start = this.text.length;
       this.text += body;
       const end = this.text.length;
-      this.text += '\n';
-      return { start, end, header };
+      return { start, end };
     });
   }
 

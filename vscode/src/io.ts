@@ -2,34 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { normalize, ordered } from './core';
-
-const bom = Buffer.from([0xef, 0xbb, 0xbf]);
-export function decode(raw: Buffer, name: string) {
-  const hasBom = raw.subarray(0, 3).equals(bom);
-  const bytes = raw.subarray(hasBom ? 3 : 0);
-  const text = bytes.toString('utf8');
-  if (!Buffer.from(text).equals(bytes) || text.includes('\0'))
-    throw Error(name + ' は UTF-8 テキストではありません。');
-  if (/\r(?!\n)/.test(text) || (text.includes('\r') && /(?<!\r)\n/.test(text)))
-    throw Error(name + ' の改行形式が混在、または非対応です。');
-  return { name, raw, hasBom, crlf: text.includes('\r'), body: normalize(text) };
-}
-export type Source = ReturnType<typeof decode>;
-
-function encode(source: Source, body: string) {
-  const text = source.crlf ? body.replaceAll('\n', '\r\n') : body;
-  const bytes = Buffer.from(text);
-  if (
-    bytes.toString() !== text ||
-    body.includes('\r') ||
-    body.includes('\0') ||
-    (!source.hasBom && body.startsWith('\ufeff'))
-  )
-    throw Error(source.name + ' に保存できない文字があります。');
-  return source.hasBom ? Buffer.concat([bom, bytes]) : bytes;
-}
-
+import { ordered } from './core';
+import { decode, encode, Encoding, Source } from './encoding';
+export { decode, Source } from './encoding';
 function readOrder(folder: string) {
   const file = path.join(folder, 'order.xml');
   if (!fs.existsSync(file)) return [];
@@ -47,7 +22,10 @@ function readOrder(folder: string) {
   return data.string as string[];
 }
 
-export function load(input: string) {
+export function load(
+  input: string,
+  hint?: (folder: string, name: string, raw: Buffer) => Encoding | undefined,
+) {
   const resolved = fs.realpathSync.native(input);
   if (fs.lstatSync(input).isSymbolicLink()) throw Error('リンクは対象外です。');
   const anchor = fs.statSync(resolved).isDirectory() ? undefined : path.basename(resolved);
@@ -58,13 +36,15 @@ export function load(input: string) {
     .map((e) => e.name);
   const order = readOrder(folder);
   const list = ordered(names, order, anchor);
-  if (!list.length || (anchor && !list.includes(anchor))) throw Error('対象の .txt がありません。');
+  if (!list.length || (anchor && !list.includes(anchor)))
+    throw Error('対象のテキストファイルがありません。');
   const issues: string[] = [];
   const sources: Source[] = [];
   for (const name of list) {
     if (/[\r\n]/.test(name)) throw Error('ファイル名に改行が含まれています。');
     try {
-      sources.push(decode(fs.readFileSync(path.join(folder, name)), name));
+      const raw = fs.readFileSync(path.join(folder, name));
+      sources.push(decode(raw, name, hint?.(folder, name, raw)));
     } catch (error) {
       issues.push(String(error));
     }
@@ -116,7 +96,7 @@ export function records(root: string) {
     if (
       !path.isAbsolute(data.folder) ||
       data.items.some(
-        (i) => path.basename(i.name) !== i.name || !/\.txt$/i.test(i.name) || i.name.includes(':'),
+        (i) => path.basename(i.name) !== i.name || !/\.(txt|md)$/i.test(i.name) || i.name.includes(':'),
       )
     )
       throw Error('復旧記録を確認してください。');
@@ -135,14 +115,15 @@ export function save(
   bodies: string[],
   dirty: (file: string) => boolean,
   replace = fs.renameSync,
+  target?: Encoding,
 ) {
   if (sources.length !== bodies.length) throw Error('章数が一致しません。');
   const id = randomUUID();
   const jobs = sources.flatMap((source, i) => {
-    if (source.body === bodies[i]) return [];
+    if (source.body === bodies[i] && (!target || target === source.encoding)) return [];
     const file = path.join(folder, source.name);
     const mode = check(file, source.raw, dirty);
-    const bytes = encode(source, bodies[i]);
+    const bytes = encode(source, bodies[i], target);
     return [{ source, file, mode, bytes }];
   });
   if (!jobs.length) return;
@@ -170,7 +151,8 @@ export function save(
       done++;
     }
     fs.unlinkSync(journal);
-    for (const j of jobs) Object.assign(j.source, decode(j.bytes, j.source.name));
+    for (const j of jobs)
+      Object.assign(j.source, decode(j.bytes, j.source.name, target ?? j.source.encoding));
   } catch (error) {
     if (done)
       throw Error(
