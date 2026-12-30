@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -60,13 +60,15 @@
     "commands": [
       {
         "command": "coneditor.pickChapter",
-        "title": "ConEditor: 章へ移動",
-        "enablement": "resourceScheme == conedit"
+        "title": "章へ移動",
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.openOriginal",
-        "title": "ConEditor: 現在の章の元ファイルを開く",
-        "enablement": "resourceScheme == conedit"
+        "title": "現在の章の元ファイルを開く",
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.open",
@@ -82,8 +84,9 @@
       },
       {
         "command": "coneditor.unify",
-        "title": "ConEditor: 文字コードを統一して保存",
-        "enablement": "resourceScheme == conedit"
+        "title": "文字コードを統一して保存",
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.split",
@@ -92,43 +95,51 @@
       },
       {
         "command": "coneditor.saveChapter",
-        "title": "ConEditor: 現在の章を保存",
-        "enablement": "coneditor.active"
+        "title": "現在の章を保存",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.saveSelection",
-        "title": "ConEditor: 選択範囲にかかる章を保存",
-        "enablement": "resourceScheme == conedit"
+        "title": "選択範囲にかかる章を保存",
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.append",
-        "title": "ConEditor: 末尾に章を追加",
-        "enablement": "coneditor.active"
+        "title": "末尾に章を追加",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.insert",
-        "title": "ConEditor: この章の前に挿入",
-        "enablement": "coneditor.active"
+        "title": "この章の前に挿入",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.up",
-        "title": "ConEditor: 章を上に移動",
-        "enablement": "coneditor.active"
+        "title": "章を上に移動",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.down",
-        "title": "ConEditor: 章を下に移動",
-        "enablement": "coneditor.active"
+        "title": "章を下に移動",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.move",
-        "title": "ConEditor: 章の位置を指定して移動",
-        "enablement": "coneditor.active"
+        "title": "章の位置を指定して移動",
+        "enablement": "coneditor.active",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.convertOrder",
-        "title": "ConEditor: 章順ファイルを変換・作成（XML / JSON）",
-        "enablement": "resourceScheme == conedit"
+        "title": "章順ファイルを変換・作成（XML / JSON）",
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.wrap",
@@ -138,15 +149,17 @@
       },
       {
         "command": "coneditor.reload",
-        "title": "ConEditor: 元ファイルの変更を再確認",
+        "title": "元ファイルの変更を再確認",
         "icon": "$(refresh)",
-        "enablement": "resourceScheme == conedit"
+        "enablement": "resourceScheme == conedit",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.review",
-        "title": "ConEditor: 外部変更を比較・解決",
+        "title": "外部変更を比較・解決",
         "icon": "$(diff)",
-        "enablement": "coneditor.active || resourceScheme == conedit-review"
+        "enablement": "coneditor.active || resourceScheme == conedit-review",
+        "category": "ConEditor"
       },
       {
         "command": "coneditor.splitInGroup",
@@ -164,14 +177,9 @@
     "menus": {
       "editor/context": [
         {
-          "command": "coneditor.pickChapter",
+          "submenu": "coneditor.editorMenu",
           "when": "resourceScheme == conedit",
           "group": "navigation@1"
-        },
-        {
-          "command": "coneditor.openOriginal",
-          "when": "resourceScheme == conedit",
-          "group": "navigation@2"
         },
         {
           "command": "coneditor.open",
@@ -184,48 +192,8 @@
           "group": "navigation@4"
         },
         {
-          "command": "coneditor.unify",
-          "when": "resourceScheme == conedit",
-          "group": "navigation@4"
-        },
-        {
-          "command": "coneditor.saveChapter",
-          "when": "resourceScheme == conedit",
-          "group": "1_save@8"
-        },
-        {
-          "command": "coneditor.saveSelection",
-          "when": "resourceScheme == conedit && editorHasSelection",
-          "group": "1_save@9"
-        },
-        {
-          "command": "coneditor.append",
-          "when": "resourceScheme == conedit",
-          "group": "2_chapters@10"
-        },
-        {
-          "command": "coneditor.insert",
-          "when": "resourceScheme == conedit",
-          "group": "2_chapters@11"
-        },
-        {
-          "command": "coneditor.move",
-          "when": "resourceScheme == conedit",
-          "group": "2_chapters@14"
-        },
-        {
-          "command": "coneditor.convertOrder",
-          "when": "resourceScheme == conedit",
-          "group": "2_chapters@15"
-        },
-        {
-          "command": "coneditor.reload",
-          "when": "resourceScheme == conedit",
-          "group": "1_save@10"
-        },
-        {
           "command": "coneditor.review",
-          "when": "resourceScheme == conedit || resourceScheme == conedit-review",
+          "when": "resourceScheme == conedit-review",
           "group": "1_save@7"
         }
       ],
@@ -336,6 +304,53 @@
           "command": "coneditor.joinInGroup",
           "when": "coneditor.active && sideBySideEditorActive"
         }
+      ],
+      "coneditor.editorMenu": [
+        {
+          "command": "coneditor.saveChapter",
+          "group": "1_save@1"
+        },
+        {
+          "command": "coneditor.saveSelection",
+          "when": "editorHasSelection",
+          "group": "1_save@2"
+        },
+        {
+          "command": "coneditor.pickChapter",
+          "group": "2_navigate@1"
+        },
+        {
+          "command": "coneditor.openOriginal",
+          "group": "2_navigate@2"
+        },
+        {
+          "command": "coneditor.append",
+          "group": "3_chapters@1"
+        },
+        {
+          "command": "coneditor.insert",
+          "group": "3_chapters@2"
+        },
+        {
+          "command": "coneditor.move",
+          "group": "3_chapters@3"
+        },
+        {
+          "command": "coneditor.convertOrder",
+          "group": "3_chapters@4"
+        },
+        {
+          "command": "coneditor.review",
+          "group": "4_external@1"
+        },
+        {
+          "command": "coneditor.reload",
+          "group": "4_external@2"
+        },
+        {
+          "command": "coneditor.unify",
+          "group": "5_encoding@1"
+        }
       ]
     },
     "keybindings": [
@@ -408,6 +423,12 @@
           "highContrast": "contrastBorder",
           "highContrastLight": "contrastBorder"
         }
+      }
+    ],
+    "submenus": [
+      {
+        "id": "coneditor.editorMenu",
+        "label": "ConEditor"
       }
     ]
   },
