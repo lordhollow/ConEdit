@@ -16,7 +16,13 @@ export function series(name: string) {
   return match && [match[1], match[3]];
 }
 
-export function ordered(names: string[], specified: string[], anchor?: string) {
+export type SortOrder = 'numeric' | 'lexical';
+export function ordered(
+  names: string[],
+  specified: string[],
+  anchor?: string,
+  sortOrder: SortOrder = 'numeric',
+) {
   const key = series(anchor ?? '');
   const markdown = anchor && /\.md$/i.test(anchor);
   const files = names.filter((name) => {
@@ -36,12 +42,12 @@ export function ordered(names: string[], specified: string[], anchor?: string) {
       lookup.delete(name.toUpperCase());
     }
   }
-  const natural = new Intl.Collator('ja', {
-    numeric: true,
+  const collator = new Intl.Collator('ja', {
+    numeric: sortOrder !== 'lexical',
     sensitivity: 'base',
   });
   return result.concat(
-    [...lookup.values()].sort((a, b) => natural.compare(a, b) || a.localeCompare(b, 'ja')),
+    [...lookup.values()].sort((a, b) => collator.compare(a, b) || a.localeCompare(b, 'ja')),
   );
 }
 

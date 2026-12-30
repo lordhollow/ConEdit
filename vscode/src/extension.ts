@@ -4,7 +4,7 @@ import { changeLabel } from './changes';
 import { installReview } from './review';
 import { ExternalChanges } from './external';
 import { installBackup } from './backup';
-import { Binder, ordered, series } from './core';
+import { Binder, ordered, series, SortOrder } from './core';
 import * as path from 'node:path';
 import { orderFormat, OrderPreference, discard, inspect, load, records, recover, save, Source } from './io';
 import { decode, encode, Encoding, encodings, formats } from './encoding';
@@ -53,6 +53,8 @@ export function activate(context: v.ExtensionContext) {
   const bookmarks = () => context.workspaceState.get<Bookmark[]>('recent', []);
   const preference = (folder: string) =>
     v.workspace.getConfiguration('coneditor', v.Uri.file(folder)).get<OrderPreference>('orderFormat', 'auto');
+  const sortOrder = (input: string) =>
+    v.workspace.getConfiguration('coneditor', v.Uri.file(input)).get<SortOrder>('sortOrder', 'numeric');
   function readGroup(input: string, forced?: Encoding, added?: { name: string; template: Source }) {
     const previous = bookmarks();
     return load(
@@ -71,6 +73,8 @@ export function activate(context: v.ExtensionContext) {
         }
       },
       preference(input),
+      undefined,
+      sortOrder(input),
     );
   }
   const sessionId = (folder: string, sources: Source[]) =>
@@ -148,12 +152,13 @@ export function activate(context: v.ExtensionContext) {
               .map((e) => e.name),
             [],
             anchor,
+            sortOrder(input),
           );
           const replacement = candidates.find((n) => !!series(anchor) === !!series(n));
           if (replacement) target = path.join(folder, replacement);
           else if (!series(anchor) && /\.txt$/i.test(anchor)) target = folder;
         }
-        const group = load(target, undefined, preference(input), cache);
+        const group = load(target, undefined, preference(input), cache, sortOrder(input));
         if (key(group.folder) !== key(folder)) throw Error('元フォルダーが変わりました。');
         return group.sources;
       },
@@ -396,6 +401,11 @@ export function activate(context: v.ExtensionContext) {
       v.commands.executeCommand('editor.action.toggleWordWrap'),
     ),
     v.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('coneditor.sortOrder')) {
+        for (const s of sessions.values())
+          if (s.input && e.affectsConfiguration('coneditor.sortOrder', v.Uri.file(s.input)))
+            s.external?.schedule();
+      }
       if (e.affectsConfiguration('coneditor.chapterBand')) v.window.visibleTextEditors.forEach(markChapters);
     }),
     v.window.onDidChangeVisibleTextEditors((editors) => editors.forEach(markChapters)),
@@ -664,7 +674,7 @@ export function activate(context: v.ExtensionContext) {
       : await v.window.showQuickPick(['json', 'xml'] as const, { title: '現在の章順を保存する形式' });
     if (target !== 'xml' && target !== 'json') return;
     const anchor = fs.statSync(input).isFile() ? path.basename(input) : undefined;
-    const plan = prepareMigration(folder, source, target, names, anchor);
+    const plan = prepareMigration(folder, source, target, names, anchor, sortOrder(input));
     const action = plan.overwrite ? '上書き' : '作成';
     const file = 'order.' + target;
     const accepted = await v.window.showWarningMessage(
@@ -760,7 +770,16 @@ export function activate(context: v.ExtensionContext) {
       .flatMap((g) => g.tabs)
       .filter((t) => t.input instanceof v.TabInputText && t.input.uri.toString() === s.uri.toString());
     const template = sources[index];
-    changeOrder(folder, names, next, anchor, added, orderFormat(folder, preference(input)), template);
+    changeOrder(
+      folder,
+      names,
+      next,
+      anchor,
+      added,
+      orderFormat(folder, preference(input)),
+      template,
+      sortOrder(input),
+    );
     const { sources: updated } = readGroup(input, undefined, added ? { name: added, template } : undefined);
     const editor = await present(input, folder, updated, position);
     for (const tab of tabs) if (!tab.isDirty) await v.window.tabGroups.close(tab, true);

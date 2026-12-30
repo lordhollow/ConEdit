@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { encode, Source } from './encoding';
-import { Binder, ordered, series } from './core';
+import { Binder, ordered, series, SortOrder } from './core';
 import { OrderFormat, orderFormat, orderSnapshot, readOrder, validOrderEntry } from './io';
 
 export function nextName(folder: string, names: string[], anchor?: string) {
@@ -123,6 +123,7 @@ export function prepareMigration(
   target: OrderFormat,
   names: string[],
   anchor?: string,
+  sortOrder?: SortOrder,
 ) {
   const from = path.join(folder, 'order.' + source),
     to = path.join(folder, 'order.' + target);
@@ -130,7 +131,7 @@ export function prepareMigration(
     original = orderSnapshot(to);
   if (source === target && original) throw Error('既にこの形式を使用しています。');
   const order = readOrder(folder, source);
-  if (JSON.stringify(ordered(names, order, anchor)) !== JSON.stringify(names))
+  if (JSON.stringify(ordered(names, order, anchor, sortOrder)) !== JSON.stringify(names))
     throw Error('章順が変更されました。開き直してください。');
   const bytes = orderBytes(before ? order : names, target);
   return {
@@ -157,6 +158,7 @@ export function changeOrder(
   added?: string,
   format: OrderFormat = orderFormat(folder),
   template?: Source,
+  sortOrder?: SortOrder,
 ) {
   const expected = added ? [...old, added] : old;
   if (
@@ -176,9 +178,9 @@ export function changeOrder(
     .readdirSync(folder, { withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => e.name);
-  if (JSON.stringify(ordered(names, order, anchor)) !== JSON.stringify(old))
+  if (JSON.stringify(ordered(names, order, anchor, sortOrder)) !== JSON.stringify(old))
     throw Error('章の構成が変化しました。開き直してください。');
-  const update = JSON.stringify(ordered(expected, order, anchor)) !== JSON.stringify(next);
+  const update = JSON.stringify(ordered(expected, order, anchor, sortOrder)) !== JSON.stringify(next);
   const tmp = path.join(folder, '.conedit-' + randomUUID() + '.tmp');
   const target = added ? path.join(folder, added) : undefined;
   const initial = target && template ? encode(template, '') : Buffer.alloc(0);

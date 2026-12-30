@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { ordered } from './core';
+import { ordered, SortOrder } from './core';
 import { decode, encode, Encoding, Source } from './encoding';
 export { decode, Source } from './encoding';
 export type OrderFormat = 'xml' | 'json';
@@ -72,6 +72,7 @@ export function load(
   ) => Encoding | Pick<Source, 'encoding' | 'crlf'> | undefined,
   preference: OrderPreference = 'auto',
   cache?: ReadonlyMap<string, Source>,
+  sortOrder?: SortOrder,
 ) {
   const resolved = fs.realpathSync.native(input);
   if (fs.lstatSync(input).isSymbolicLink()) throw Error('リンクは対象外です。');
@@ -83,7 +84,7 @@ export function load(
     .map((e) => e.name);
   const format = orderFormat(folder, preference);
   const order = readOrder(folder, format);
-  const list = ordered(names, order, anchor);
+  const list = ordered(names, order, anchor, sortOrder);
   if (!list.length || (anchor && !list.includes(anchor))) throw Error('対象のテキストファイルがありません。');
   const issues: string[] = [];
   const sources: Source[] = [];

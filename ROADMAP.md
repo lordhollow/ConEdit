@@ -1,6 +1,19 @@
 # ConEditor for VS Code 開発ロードマップ
 
-Windows 向けの v0.10.0を実装済み。[使い方と復旧手順](vscode/README.md) を参照。旧 Windows 版は変更せず、TypeScript 製の拡張を `vscode/` に追加した。
+Windows 向けの v0.10.1 を実装済み。[使い方と復旧手順](vscode/README.md) を参照。旧 Windows 版は変更せず、TypeScript 製の拡張を `vscode/` に追加した。
+
+## 今後の計画（Copilot 連携）
+
+| バージョン | 予定 |
+| --- | --- |
+| v0.11 | 連携の技術検証、未保存内容を含む章一覧・本文取得、横断検索 |
+| v0.12 | 章単位の編集、横断置換、Undo、競合検出 |
+| v0.13 | 章追加・挿入・移動・分割 |
+| v0.14 | AI による変更の差分確認・一括承認 |
+
+## v0.10.1 連番の並び順
+
+- `coneditor.sortOrder` で数字順（既定）と文字順を選択。XML・JSON で指定した章順を優先し、未指定分に適用する。
 
 ## v0.10.0 未保存原稿の保護と設定
 
@@ -99,7 +112,7 @@ Windows 向けの v0.10.0を実装済み。[使い方と復旧手順](vscode/REA
 | 項目 | 実装の参照先 | VS Code 版での扱い |
 | --- | --- | --- |
 | 連結 | [Binder.Load](ConEditor/Binder.cs) | 直下の `*.txt` が対象。旧版の `《パス》` と区切り改行に相当する表示は本文に保存しない |
-| 順序 | [BinderContentOrder](ConEditor/BinderContentOrder.cs) | `order.xml` の指定順を優先。未指定は `2.txt` が `10.txt` より前に来る自然順。旧版の `List<string>` 形式を読む |
+| 順序 | [BinderContentOrder](ConEditor/BinderContentOrder.cs) | `order.xml` の指定順を優先。未指定は既定で数字順。文字順にも変更可能。旧版の `List<string>` 形式を読む |
 | 保存 | [ConEditorWindow](ConEditor/ConEditorWindow.cs)・[Binder](ConEditor/Binder.cs) | 旧版の「現在を保存」と「すべて保存」を区別。標準保存は連結タブ全体。現在・選択範囲にかかるファイル単位の保存は専用コマンドに分ける |
 | 文字コード | [CodePageDetector](ConEditor/CodePageDetector.cs) | Windows 依存の判定処理を置き換える。旧版同様、ASCII のみなら既定は UTF-8。判定できない場合は明示指定を促す |
 | アウトライン | [OutlineDefine](ConEditor/OutlineDefine.cs) | 行頭の `!` はレベル 0、`*` は連続数で階層化。ファイルを親にする |

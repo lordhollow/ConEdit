@@ -71,3 +71,29 @@ test('JSON preference creates JSON for new order and preserves XML-free folders'
   assert.deepEqual(JSON.parse(fs.readFileSync(json, 'utf8')), names);
   assert.ok(!fs.existsSync(xml));
 });
+
+test('numeric and lexical fallback respect explicit order, chapter additions and order export', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'coneditor-sort-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = (name) => path.join(folder, name);
+  const numeric = ['v_1.txt', 'v_2.txt', 'v_13.txt'];
+  const lexical = ['v_1.txt', 'v_13.txt', 'v_2.txt'];
+  for (const name of numeric) fs.writeFileSync(file(name), name);
+  const names = (sort, input = folder) =>
+    load(input, undefined, 'auto', undefined, sort).sources.map((s) => s.name);
+  assert.deepEqual(names(), numeric);
+  assert.deepEqual(names('lexical'), lexical);
+  assert.deepEqual(names('lexical', file(numeric[1])), lexical);
+  const added = 'v_3.txt';
+  const next = [...lexical, added];
+  changeOrder(folder, lexical, next, numeric[0], added, 'xml', undefined, 'lexical');
+  assert.equal(fs.existsSync(file('order.xml')), false);
+  prepareMigration(folder, 'xml', 'json', next, numeric[0], 'lexical').write();
+  assert.deepEqual(names(), next);
+  fs.writeFileSync(file('order.json'), JSON.stringify([added]));
+  assert.deepEqual(names('lexical'), [added, ...lexical]);
+  assert.deepEqual(names(), [added, ...numeric]);
+  fs.unlinkSync(file('order.json'));
+  changeOrder(folder, next, [added, ...lexical], numeric[0], undefined, 'xml', undefined, 'lexical');
+  assert.deepEqual(names(), [added, ...lexical]);
+});

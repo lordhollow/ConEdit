@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -390,6 +390,14 @@
     "configuration": {
       "title": "ConEditor",
       "properties": {
+        "coneditor.sortOrder": {
+          "type": "string",
+          "enum": ["numeric", "lexical"],
+          "enumDescriptions": ["数字順（1、2、13）", "文字順（1、13、2）"],
+          "default": "numeric",
+          "scope": "resource",
+          "description": "order.xml / order.json で順序を指定していない章のファイル名の並び順。"
+        },
         "coneditor.orderFormat": {
           "type": "string",
           "enum": [
