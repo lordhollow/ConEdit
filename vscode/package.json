@@ -2,7 +2,7 @@
   "name": "coneditor",
   "displayName": "ConEditor",
   "publisher": "lordhollow",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
   "engines": {
     "vscode": "^1.100.0"
@@ -141,6 +141,12 @@
         "title": "ConEditor: 元ファイルの変更を再確認",
         "icon": "$(refresh)",
         "enablement": "resourceScheme == conedit"
+      },
+      {
+        "command": "coneditor.review",
+        "title": "ConEditor: 外部変更を比較・解決",
+        "icon": "$(diff)",
+        "enablement": "resourceScheme == conedit || resourceScheme == conedit-review"
       }
     ],
     "menus": {
@@ -204,6 +210,11 @@
           "command": "coneditor.reload",
           "when": "resourceScheme == conedit",
           "group": "1_save@10"
+        },
+        {
+          "command": "coneditor.review",
+          "when": "resourceScheme == conedit || resourceScheme == conedit-review",
+          "group": "1_save@7"
         }
       ],
       "editor/title/context": [
@@ -265,6 +276,16 @@
           "command": "coneditor.move",
           "when": "view == coneditor.chapters",
           "group": "2_chapters@14"
+        },
+        {
+          "command": "coneditor.review",
+          "when": "view == coneditor.chapters && viewItem == changed",
+          "group": "inline@1"
+        },
+        {
+          "command": "coneditor.review",
+          "when": "view == coneditor.chapters && viewItem == changed",
+          "group": "1_save@1"
         }
       ],
       "editor/title": [
@@ -277,6 +298,11 @@
           "command": "coneditor.reload",
           "when": "resourceScheme == conedit",
           "group": "1_coneditor@1"
+        },
+        {
+          "command": "coneditor.review",
+          "when": "resourceScheme == conedit || resourceScheme == conedit-review",
+          "group": "navigation@2"
         }
       ]
     },
@@ -321,20 +347,6 @@
             "JSON を優先"
           ],
           "description": "章順ファイルの優先形式。片方だけならその形式を使います。切り替え後は結合タブを開き直してください。"
-        },
-        "coneditor.lineNumbers": {
-          "type": "string",
-          "enum": [
-            "document",
-            "chapter"
-          ],
-          "default": "document",
-          "scope": "resource",
-          "enumDescriptions": [
-            "エディターは通し番号、ステータスバーは章内行番号",
-            "エディターは章ごとの行番号、ステータスバーは通算行番号と総行数"
-          ],
-          "description": "結合タブの行番号を選択します。章ごとの番号は本文の行頭に表示され、コピーや保存には含まれません。"
         },
         "coneditor.chapterBand": {
           "type": "boolean",

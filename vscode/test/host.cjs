@@ -19,6 +19,8 @@ exports.run = async function () {
   assert.equal(labels.length, 3);
   assert.equal(labels[1].command.title, '《1.txt》');
   async function settled() {
+    // The editor's undo and dirty-state events arrive on separate turns.
+    await new Promise((r) => setTimeout(r, 120));
     for (let i = 0; i < 50 && s.binder.blocked; i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal(s.binder.blocked, false);
   }
@@ -132,6 +134,71 @@ exports.run = async function () {
     assert.ok(await syncDoc.save());
     assert.equal(fs.readFileSync(syncFile(2)).toString('hex'), '93fa967b8cea93fa967b8cea');
     await v.commands.executeCommand('workbench.action.closeActiveEditor');
+    const review = (action, file) =>
+      v.commands.executeCommand('coneditor.testReview', '競合1.txt', action, file);
+    const first = path.join(dir, '競合1.txt'),
+      second = path.join(dir, '競合2.txt');
+    fs.writeFileSync(first, '元');
+    fs.writeFileSync(second, '他');
+    await v.commands.executeCommand('coneditor.open', v.Uri.file(first));
+    const reviewDoc = v.window.activeTextEditor.document;
+    try {
+      fs.writeFileSync(first, '外部');
+      await v.commands.executeCommand('coneditor.reload');
+      for (let i = 0; i < 100 && reviewDoc.getText() !== '外部\n他'; i++)
+        await new Promise((r) => setTimeout(r, 60));
+      assert.deepEqual(await review(), [['競合1.txt', true]]);
+      const changeLens = async () =>
+        (await v.commands.executeCommand('vscode.executeCodeLensProvider', reviewDoc.uri)).find(
+          (l) => l.command.command === 'coneditor.review',
+        );
+      assert.match((await changeLens()).command.title, /外部反映済/);
+      await review('diff');
+      const texts = v.workspace.textDocuments
+        .filter((d) => d.uri.scheme === 'conedit-review')
+        .map((d) => d.getText());
+      assert.deepEqual(texts.sort(), ['元', '外部'].sort());
+      await v.commands.executeCommand('workbench.action.closeActiveEditor');
+      const re = await v.window.showTextDocument(reviewDoc);
+      assert.equal(re.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+      await review('restore');
+      assert.equal(reviewDoc.getText(), '元\n他');
+      assert.equal(fs.readFileSync(first, 'utf8'), '外部');
+      await re.edit((b) => b.insert(new v.Position(1, 0), '保持'));
+      fs.writeFileSync(first, '更新');
+      await v.commands.executeCommand('coneditor.reload');
+      assert.deepEqual(await review(), [['競合1.txt', false]]);
+      assert.match((await changeLens()).command.title, /競合/);
+      await review('disk');
+      assert.equal(reviewDoc.getText(), '更新\n保持他');
+      assert.equal(fs.readFileSync(second, 'utf8'), '他');
+      await re.edit((b) => b.insert(new v.Position(0, 0), '自分'));
+      fs.writeFileSync(first, '再更新');
+      await v.commands.executeCommand('coneditor.reload');
+      fs.writeFileSync(first, '別更新');
+      await assert.rejects(review('overwrite'));
+      assert.equal(fs.readFileSync(first, 'utf8'), '別更新');
+      await v.commands.executeCommand('coneditor.reload');
+      await review('overwrite');
+      assert.equal(fs.readFileSync(first, 'utf8'), '自分更新');
+      assert.equal(fs.readFileSync(second, 'utf8'), '他');
+      fs.writeFileSync(first, '最終');
+      await v.commands.executeCommand('coneditor.reload');
+      await assert.rejects(review('copy', second));
+      const copy = path.join(dir, '退避.txt');
+      await review('copy', copy);
+      assert.equal(fs.readFileSync(copy, 'utf8'), '自分更新');
+      assert.equal(reviewDoc.getText(), '最終\n保持他');
+      assert.ok(await reviewDoc.save());
+      assert.equal(fs.readFileSync(first, 'utf8'), '最終');
+      assert.equal(fs.readFileSync(second, 'utf8'), '保持他');
+    } finally {
+      if (reviewDoc.isDirty) {
+        await v.window.showTextDocument(reviewDoc);
+        await v.commands.executeCommand('workbench.action.files.revert');
+      }
+    }
+    await v.commands.executeCommand('workbench.action.closeActiveEditor');
     const name = (i) => path.join(dir, '本文' + i + '.txt');
     for (const i of [1, 2, 10]) fs.writeFileSync(name(i), '章' + i + '\r\n行末');
     fs.writeFileSync(path.join(dir, '他.txt'), Buffer.from([255]));
@@ -144,23 +211,12 @@ exports.run = async function () {
     assert.equal(e.selection.active.line, 2);
     assert.equal(e.document.lineAt(4).text, '章10');
     const settings = v.workspace.getConfiguration('coneditor');
-    const priorMode = settings.inspect('lineNumbers').globalValue;
-    const originalStyle = e.options.lineNumbers;
-    const inspect = () => v.commands.executeCommand('coneditor.inspectLines');
-    try {
-      await settings.update('lineNumbers', 'chapter', v.ConfigurationTarget.Global);
-      await new Promise((r) => setTimeout(r, 250));
-      assert.equal(e.options.lineNumbers, v.TextEditorLineNumbersStyle.Off);
-      assert.deepEqual((await inspect()).labels, ['1', '2', '1', '2', '1', '2']);
-      assert.match((await inspect()).status, /通算行 3 \/ 6/);
-      await e.edit((b) => b.insert(e.selection.active, '追加\n'));
-      assert.deepEqual((await inspect()).labels, ['1', '2', '1', '2', '3', '1', '2']);
-    } finally {
-      await settings.update('lineNumbers', priorMode, v.ConfigurationTarget.Global);
-    }
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(e.options.lineNumbers, originalStyle);
-    assert.match((await inspect()).status, /章内行/);
+    assert.equal(e.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+    await v.commands.executeCommand('coneditor.wrap');
+    await v.commands.executeCommand('coneditor.wrap');
+    assert.equal(e.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+    assert.match(await v.commands.executeCommand('coneditor.inspectStatus'), /章内行 1/);
+    await e.edit((b) => b.insert(e.selection.active, '追加\n'));
     assert.equal(await e.document.save(), true);
     assert.equal(fs.readFileSync(name(2), 'utf8'), '追加\r\n章2\r\n行末');
     await v.commands.executeCommand('coneditor.open', v.Uri.file(name(10)));
@@ -292,7 +348,7 @@ exports.run = async function () {
       const editor = v.window.activeTextEditor;
       const line = editor.selection.active.line;
       assert.equal(editor.document.lineAt(line).text, '');
-      assert.equal((await inspect()).labels[line], '1');
+      assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
       assert.equal(fs.readFileSync(name(number), 'utf8'), '');
       const text = '新しい章' + number;
       await v.commands.executeCommand('type', { text });
@@ -307,7 +363,7 @@ exports.run = async function () {
       assert.ok(await editor.document.save());
       assert.equal(fs.readFileSync(name(number), 'utf8'), text);
     }
-    await settings.update('lineNumbers', 'chapter', v.ConfigurationTarget.Global);
+
     await typeInNewChapter('insert', 11);
     assert.equal(v.window.activeTextEditor.document.lineAt(2).text, '新しい章11');
     await typeInNewChapter('append', 12);
@@ -317,11 +373,8 @@ exports.run = async function () {
     await appended.edit((b) => b.insert(new v.Position(tail, 0), '長文\n'.repeat(500)));
     const last = appended.document.lineCount - 1;
     appended.revealRange(new v.Range(last, 0, last, 0), v.TextEditorRevealType.InCenter);
-    for (let i = 0; i < 40 && (await inspect()).labels.at(-1) !== '501'; i++)
-      await new Promise((r) => setTimeout(r, 50));
-    assert.equal((await inspect()).labels.at(-1), '501');
+    assert.equal(appended.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
     assert.ok(await appended.document.save());
-    await settings.update('lineNumbers', priorMode, v.ConfigurationTarget.Global);
   } finally {
     await v.commands.executeCommand('workbench.action.closeAllEditors');
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

@@ -24,7 +24,7 @@ exports.run = async () => {
   const editor = v.window.activeTextEditor,
     d = editor.document;
   assert.equal(d.uri.scheme, 'conedit');
-  assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.Off);
+  assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
   if (!second) {
     assert.equal(d.getText(), '二\n末尾\n一');
     await editor.edit((b) => b.insert(editor.selection.active, '追記'));
@@ -47,6 +47,26 @@ exports.run = async () => {
       await new Promise((r) => setTimeout(r, 60));
     assert.equal(d.getText(), '追記一\n外部変更');
     assert.equal(d.isDirty, false);
+    assert.equal(editor.options.lineNumbers, v.TextEditorLineNumbersStyle.On);
+    const labels = await v.commands.executeCommand('vscode.executeCodeLensProvider', d.uri);
+    const review = labels.find((l) => l.command.command === 'coneditor.review');
+    assert.match(review.command.title, /外部反映済/);
+    const accept = setTimeout(
+      () => v.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'),
+      500,
+    );
+    const cancel = setTimeout(() => v.commands.executeCommand('workbench.action.closeQuickOpen'), 3500);
+    try {
+      await v.commands.executeCommand(review.command.command, ...review.command.arguments);
+    } finally {
+      clearTimeout(accept);
+      clearTimeout(cancel);
+    }
+    assert.equal(v.window.activeTextEditor.document.uri.scheme, 'conedit-review');
+    const sides = v.workspace.textDocuments
+      .filter((doc) => doc.uri.scheme === 'conedit-review')
+      .map((doc) => doc.getText());
+    assert.deepEqual(sides.sort(), ['二\n末尾', '外部変更'].sort());
   }
   await v.commands.executeCommand('workbench.action.closeAllEditors');
   fs.writeFileSync(path.join(dir, second ? 'reopened' : 'saved'), 'PASS');

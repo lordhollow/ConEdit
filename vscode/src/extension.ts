@@ -1,5 +1,7 @@
 import * as v from 'vscode';
 import { createHash, randomUUID } from 'node:crypto';
+import { changeLabel } from './changes';
+import { installReview } from './review';
 import { ExternalChanges } from './external';
 import { Binder, ordered, series } from './core';
 import * as path from 'node:path';
@@ -7,7 +9,6 @@ import { orderFormat, OrderPreference, discard, inspect, load, records, recover,
 import { decode, Encoding, encodings, formats } from './encoding';
 import { exportParts, splitMarkdown } from './markdown';
 import * as fs from 'node:fs';
-import { installLines, perChapter } from './lines';
 import { installNavigation } from './navigation';
 import { prepareMigration, changeOrder, moved, nextName, selectedChapters, validateName } from './chapters';
 
@@ -26,6 +27,7 @@ interface Bookmark {
 interface Session {
   binder: Binder;
   external?: ExternalChanges;
+  remember?: () => Thenable<void>;
   uri: v.Uri;
   time: number;
   saved: string;
@@ -89,6 +91,7 @@ export function activate(context: v.ExtensionContext) {
       sources,
       folder,
       input,
+      remember,
       async save(bodies, target) {
         if (s.external?.text !== undefined) throw Error('外部変更の反映中です。もう一度保存してください。');
         const modified = sources.flatMap((source, i) =>
@@ -149,7 +152,10 @@ export function activate(context: v.ExtensionContext) {
       (next, updated) => {
         const oldId = sessionId(folder, sources);
         if (opened.get(oldId) === s) opened.delete(oldId);
-        if (key(path.dirname(input)) === key(folder) && !updated.some((c) => c.name === path.basename(input))) {
+        if (
+          key(path.dirname(input)) === key(folder) &&
+          !updated.some((c) => c.name === path.basename(input))
+        ) {
           const hasNumber = !!series(path.basename(input));
           const replacement = updated.find((c) => !!series(c.name) === hasNumber);
           input = s.input = replacement ? path.join(folder, replacement.name) : folder;
@@ -163,11 +169,14 @@ export function activate(context: v.ExtensionContext) {
         for (const editor of v.window.visibleTextEditors) {
           if (editor.document.uri.toString() !== uri.toString()) continue;
           markChapters(editor);
-          lines.paint(editor);
           if (v.window.activeTextEditor === editor) refresh();
         }
       },
       () => !s.binder.blocked && s.binder.text === s.saved && !records(root).some((r) => r.folder === folder),
+      () => updates(s),
+      () => {
+        void reviewChanges(s).catch((e) => v.window.showErrorMessage(String(e)));
+      },
     );
     return { s, remember };
   }
@@ -238,11 +247,27 @@ export function activate(context: v.ExtensionContext) {
   const status = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 20);
   status.command = 'coneditor.pickChapter';
   status.tooltip = '章へ移動';
+  const changesStatus = v.window.createStatusBarItem(v.StatusBarAlignment.Left, 21);
+  changesStatus.command = 'coneditor.review';
+  changesStatus.tooltip = '章ごとに差分を表示・外部版に戻す・上書き・別名保存';
+  function updates(book: { uri: v.Uri }) {
+    lenses.fire();
+    if (v.window.activeTextEditor?.document.uri.toString() === book.uri.toString()) {
+      navigation([], true);
+      refresh();
+    }
+  }
+  const reviewChanges = installReview(context, sessions, root, dirty, updates);
   let active = false;
   function refresh(modified: readonly number[] = []) {
     navigation(modified);
     const editor = v.window.activeTextEditor;
     const s = editor && sessions.get(editor.document.uri.toString());
+    const count = s?.external?.changes.size;
+    if (count) {
+      changesStatus.text = '$(diff) 外部変更 ' + count + ' 件';
+      changesStatus.show();
+    } else changesStatus.hide();
     let start = false,
       end = false,
       crosses = false;
@@ -267,10 +292,8 @@ export function activate(context: v.ExtensionContext) {
             (index + 1) +
             '/' +
             chapters.length +
-            (perChapter(s)
-              ? '  通算行 ' + (editor.selection.active.line + 1) + ' / ' + editor.document.lineCount
-              : '  章内行 ' +
-                (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1));
+            ('  章内行 ' +
+              (editor.selection.active.line - editor.document.positionAt(spans[index].start).line + 1));
       if (label !== status.text) status.text = label;
     }
     if (active !== !!s) {
@@ -289,7 +312,6 @@ export function activate(context: v.ExtensionContext) {
     v.window.setStatusBarMessage('ConEditor: ファイル境界をまたぐ編集はできません。', 2000);
   };
   const protectKind = v.DocumentDropOrPasteEditKind.Text.append('coneditor', 'protect');
-  const lines = installLines(context, sessions, refresh);
   function session(uri: v.Uri) {
     const s = sessions.get(uri.toString());
     if (s) return s;
@@ -345,19 +367,32 @@ export function activate(context: v.ExtensionContext) {
         provideCodeLenses(document) {
           const s = sessions.get(document.uri.toString());
           if (!s || s.binder.blocked) return [];
-          return s.binder.spans.map(({ start }, i) => {
+          return s.binder.spans.flatMap(({ start }, i) => {
             const p = document.positionAt(start);
-            return new v.CodeLens(new v.Range(p, p), {
+            const header = new v.CodeLens(new v.Range(p, p), {
               title: caption(s, i),
               command: s.sources ? 'coneditor.reinterpret' : '',
               arguments: [document.uri, i],
               tooltip: 'この章の文字コードを指定して読み直す',
             });
+            const name = s.binder.chapters[i].name;
+            const change = s.external?.changes.get(name);
+            if (!change) return [header];
+            return [
+              header,
+              new v.CodeLens(header.range, {
+                title: changeLabel(change, s.binder.body(i)) + ' ・ 比較と解決',
+                command: 'coneditor.review',
+                arguments: [{ chapter: name, owner: document.uri.toString() }],
+                tooltip: 'この章の外部変更を確認します',
+              }),
+            ];
           });
         },
       },
     ),
     status,
+    changesStatus,
     v.workspace.registerFileSystemProvider(
       'conedit',
       {
@@ -429,7 +464,6 @@ export function activate(context: v.ExtensionContext) {
       for (const editor of v.window.visibleTextEditors)
         if (editor.document === document) {
           markChapters(editor);
-          lines.paint(editor);
         }
       if (v.window.activeTextEditor?.document === document) refresh(modified);
     }),
@@ -480,7 +514,6 @@ export function activate(context: v.ExtensionContext) {
       selection: new v.Range(p, p),
     });
     markChapters(editor);
-    lines.paint(editor);
     refresh();
     return editor;
   }
@@ -846,17 +879,24 @@ export function activate(context: v.ExtensionContext) {
     void v.window.showWarningMessage('ConEditor: 中断した保存があります。', '確認').then((answer) => {
       if (answer) return review();
     });
+  if (context.extensionMode === v.ExtensionMode.Test) {
+    context.subscriptions.push(
+      v.commands.registerCommand(
+        'coneditor.testReview',
+        (name: string, action: NonNullable<Parameters<typeof reviewChanges>[2]>['action'], file?: string) => {
+          const s = sessions.get(v.window.activeTextEditor!.document.uri.toString())!;
+          if (!action) return [...s.external!.changes].map(([n, c]) => [n, c.applied]);
+          return reviewChanges(s, name, { action, file });
+        },
+      ),
+    );
+  }
   if (context.extensionMode !== v.ExtensionMode.Production) {
     context.subscriptions.push(
       v.commands.registerCommand('coneditor.inspectBands', () =>
         markChapters(v.window.activeTextEditor!)?.map((r) => r.start.line),
       ),
-      v.commands.registerCommand('coneditor.inspectLines', () => ({
-        status: status.text,
-        labels: lines
-          .decorations(v.window.activeTextEditor!)
-          .map((d) => d.renderOptions?.before?.contentText?.trim()),
-      })),
+      v.commands.registerCommand('coneditor.inspectStatus', () => status.text),
       v.commands.registerCommand('coneditor.sample', () =>
         show(
           new Binder(['一章', '', '三章'].map((body, i) => ({ name: i + '.txt', body }))),

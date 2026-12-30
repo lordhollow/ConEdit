@@ -1,5 +1,6 @@
 import * as v from 'vscode';
 import * as path from 'node:path';
+import { changeLabel, ChapterChange } from './changes';
 import { Binder } from './core';
 import { formats, Source } from './encoding';
 import { chapterInfo, Heading, outline } from './outline';
@@ -9,6 +10,7 @@ interface Book {
   binder: Binder;
   folder?: string;
   sources?: Source[];
+  external?: { changes: Map<string, ChapterChange> };
 }
 interface Row {
   book: Book;
@@ -48,11 +50,23 @@ function item({ book, index, current }: Row) {
   const { name, size, dirty } = chapterInfo(book.binder, index, source?.crlf ?? false);
   const row = new v.TreeItem(name);
   row.id = book.uri.toString() + '#' + index;
-  row.description = (dirty ? '● ' : '') + size.toLocaleString('ja-JP') + ' 字';
+  const change = book.external?.changes.get(name);
+  if (change) row.contextValue = 'changed';
+  row.description =
+    (change ? changeLabel(change, book.binder.body(index)) + '  ' : '') +
+    (dirty ? '● ' : '') +
+    size.toLocaleString('ja-JP') +
+    ' 字';
   row.iconPath = current
     ? new v.ThemeIcon('arrow-right', new v.ThemeColor('textLink.foreground'))
     : new v.ThemeIcon(dirty ? 'edit' : 'file-text');
+  if (change)
+    row.iconPath = new v.ThemeIcon(
+      change.applied ? 'diff' : 'warning',
+      new v.ThemeColor(change.applied ? 'textLink.foreground' : 'editorWarning.foreground'),
+    );
   row.tooltip = [
+    ...(change ? ['右クリックで外部変更を比較・解決'] : []),
     current ? name + '（現在の章）' : name,
     dirty ? '未保存' : '保存済み',
     row.description,
@@ -77,13 +91,13 @@ export function installNavigation(context: v.ExtensionContext, books: ReadonlyMa
     getTreeItem: item,
   });
 
-  function update(modified: readonly number[] = []) {
+  function update(modified: readonly number[] = [], reset = false) {
     const editor = v.window.activeTextEditor;
     const book = editor && books.get(editor.document.uri.toString());
     const offset = editor?.document.offsetAt(editor.selection.active);
     const index =
       book && !book.binder.blocked && offset !== undefined ? book.binder.chapterAtRange(offset, offset) : -1;
-    if (book !== rows[0]?.book || book?.binder !== lastBinder) {
+    if (reset || book !== rows[0]?.book || book?.binder !== lastBinder) {
       lastBinder = book?.binder;
       current = index;
       rows = book ? book.binder.chapters.map((_, i) => ({ book, index: i, current: i === index })) : [];
