@@ -1,6 +1,6 @@
 **/*
 !dist/extension.js
-!windows/Explorer.ps1
+!dist/ConEditorOpen.exe
 !windows/ConEditorOpen.cs
 !package.json
 !README.md

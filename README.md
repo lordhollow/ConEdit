@@ -6,9 +6,11 @@
 
 ## 最初の原稿を開く
 
-1. Windows のローカル環境で VS Code 1.100 以降を使います。[GitHub Releases](https://github.com/lordhollow/ConEdit/releases) で配布する `coneditor-1.0.0.vsix` を用意します。ソースからの作成手順は[開発手順](vscode/README.md#開発)にあります。
+1. Windows のローカル環境で VS Code 1.100 以降を使います。[GitHub Releases](https://github.com/lordhollow/ConEdit/releases) で配布する `coneditor-1.0.1.vsix` を用意します。ソースからの作成手順は[開発手順](vscode/README.md#開発)にあります。
 2. VS Code の「拡張機能」から「…」→「VSIX からのインストール」を選び、ファイルを指定します。
 3. 連番の `.txt` または `.md` を右クリックして **ConEditorで開く** を選びます。フォルダーを指定すると直下の `.txt` をまとめて開けます。
+
+Windows エクスプローラーから直接開くには、VS Code で **Ctrl+Shift+P** を押し、**ConEditor: Windows の「送る」に登録** を選んで「登録」を押します。以降は原稿を右クリックして **送る → ConEditor** を選べます。[登録と解除の手順](vscode/README.md#Windows-エクスプローラーの送る)
 
 ## 原稿を編集する
 

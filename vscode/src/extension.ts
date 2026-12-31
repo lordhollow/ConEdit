@@ -1,4 +1,5 @@
 import * as v from 'vscode';
+import { installSendTo } from './sendTo';
 import { createHash, randomUUID } from 'node:crypto';
 import { changeLabel } from './changes';
 import { installReview } from './review';
@@ -53,6 +54,7 @@ interface Session {
 }
 
 export function activate(context: v.ExtensionContext) {
+  installSendTo(context);
   const sessions = new Map<string, Session>();
   const backup = installBackup(context, sessions, open);
   const navigation = installNavigation(context, sessions);

@@ -1,4 +1,4 @@
-# ConEditor for VS Code 1.0.0
+# ConEditor for VS Code 1.0.1
 
 章ごとに分けたテキストや Markdown を、VS Code の一つのタブで続けて編集できます。保存時は、変更した章だけを元のファイルに書き戻します。Windows のローカルファイル向けです。最初は原稿のコピーで試してください。
 
@@ -6,7 +6,7 @@
 
 ## 導入
 
-VS Code 1.100 以降で「拡張機能」→「…」→「VSIX からのインストール」を選び、`coneditor-1.0.0.vsix` を指定します。信頼済みのローカル環境で使用してください。
+VS Code 1.100 以降で「拡張機能」→「…」→「VSIX からのインストール」を選び、`coneditor-1.0.1.vsix` を指定します。信頼済みのローカル環境で使用してください。
 
 ## 使い方
 
@@ -201,17 +201,17 @@ UTF-8（BOM あり・なし）、Shift_JIS（CP932）、EUC-JP、BOM 付き UTF-
 
 **送る → ConEditor** でローカルの `.txt`、`.md` またはフォルダーを1つだけ選んで開きます。Windows 11 では「その他のオプションを確認」の中に「送る」がある場合があります。VS Code 安定版の `vscode://` 関連付けが必要です。表示されたパスを確認して「開く」を押してください。
 
-登録は任意です。リポジトリのルートで次を実行します。インストール済みの拡張フォルダーからの場合は `.\windows\Explorer.ps1` を使います。PowerShell スクリプトの実行が許可されている環境と .NET Framework の C# コンパイラが必要です。
+#### 初回登録
 
-```powershell
-.\vscode\windows\Explorer.ps1
-```
+1. VS Code で **Ctrl+Shift+P** を押し、コマンドパレットに `ConEditor 送る` と入力します。
+2. **ConEditor: Windows の「送る」に登録** を選び、確認画面で **登録** を押します。以前のバージョンで登録した場合は **更新** を押します。
+3. エクスプローラーで原稿を右クリックし、**送る → ConEditor** を選びます。Windows 11 では先に **その他のオプションを確認** を開きます。
 
-登録時に同梱ソースをコンパイルし、`%LOCALAPPDATA%\ConEditor\ConEditorOpen.exe` とユーザーの SendTo フォルダーに `ConEditor.lnk` を作成します。クリック時に PowerShell は起動しません。不要になった場合は、拡張機能の削除前に次を実行します。
+登録は現在の Windows ユーザーに適用されます。起動用のプログラムは `%LOCALAPPDATA%\ConEditor\ConEditorOpen.exe` に、ショートカットは「送る」フォルダーの `ConEditor.lnk` に配置します。登録済みの場合はその旨を表示します。別のプログラムを指す同名のショートカットがある場合は処理を止めます。
 
-```powershell
-.\vscode\windows\Explorer.ps1 -Remove
-```
+#### 登録を解除する
+
+拡張機能を削除する前に **Ctrl+Shift+P** から **ConEditor: Windows の「送る」から解除** を選び、**解除** を押します。ショートカットと専用の起動プログラムを削除します。
 
 ## 問題が起きたら
 
@@ -226,6 +226,8 @@ UTF-8（BOM あり・なし）、Shift_JIS（CP932）、EUC-JP、BOM 付き UTF-
 Windows 11 x64（ビルド 26300）、VS Code 1.151.1 で検証しました。約1,000ファイル・合計10 MiBまでが検証の目安です。日本語 IME の選択置換、マウスドラッグ、章の復元、ツール API を確認しました。Copilot サービスへの送信は試験に含めていません。入力・保存時に Search に移動する現象は再現していません。再発時は `coneditor.followChapter` をオフにすると追従だけを停止できます。
 
 ## 開発
+
+Windows で VSIX を作成する際は、.NET Framework の C# コンパイラ（csc.exe）を使って起動プログラムをビルドします。
 
 性能測定には `./test/bench.ps1` を使います。任意の連番原稿を追加する場合は `-SampleZip` にテスト用 ZIP を指定します。測定後は展開先の `sample` だけを自動で削除し、結果を `.host/bench-<GUID>/results.json` に残します。
 

@@ -28,7 +28,7 @@ exports.run = async () => {
     'LICENSE.txt',
     'THIRD_PARTY_NOTICES.txt',
     'windows/ConEditorOpen.cs',
-    'windows/Explorer.ps1',
+    'dist/ConEditorOpen.exe',
   ]) {
     const files = fs.readdirSync(path.join(ext.extensionPath, path.dirname(asset)));
     assert.ok(
@@ -39,8 +39,22 @@ exports.run = async () => {
   const readme = fs.readFileSync(path.join(ext.extensionPath, 'readme.md'), 'utf8');
   assert.ok(readme.includes('/master/vscode/media/chapters.png'));
   assert.equal(ext.packageJSON.icon, 'media/icon.png');
+  if (process.platform === 'win32') {
+    const helper = path.join(ext.extensionPath, 'dist', 'ConEditorOpen.exe');
+    const probe = require('node:child_process').spawnSync(helper, ['--status'], {
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.ok([0, 10, 11].includes(probe.status), 'SendTo status ' + probe.status);
+  }
   const commands = await v.commands.getCommands();
-  for (const cmd of ['deleteChapter', 'renameChapters', 'restoreChapters'])
+  for (const cmd of [
+    'registerSendTo',
+    'unregisterSendTo',
+    'deleteChapter',
+    'renameChapters',
+    'restoreChapters',
+  ])
     assert.ok(commands.includes('coneditor.' + cmd));
   assert.equal(v.workspace.workspaceFolders?.length ?? 0, 0);
   const original = v.Uri.file(file('章1.txt'));
