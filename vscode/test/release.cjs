@@ -22,6 +22,9 @@ exports.run = async () => {
   await ext.activate();
   for (const asset of [
     'README.md',
+    'CHANGELOG.md',
+    'media/icon.png',
+    'media/chapters.png',
     'LICENSE.txt',
     'THIRD_PARTY_NOTICES.txt',
     'windows/ConEditorOpen.cs',
@@ -33,6 +36,9 @@ exports.run = async () => {
       asset,
     );
   }
+  const readme = fs.readFileSync(path.join(ext.extensionPath, 'readme.md'), 'utf8');
+  assert.ok(readme.includes('/master/vscode/media/chapters.png'));
+  assert.equal(ext.packageJSON.icon, 'media/icon.png');
   const commands = await v.commands.getCommands();
   for (const cmd of ['deleteChapter', 'renameChapters', 'restoreChapters'])
     assert.ok(commands.includes('coneditor.' + cmd));

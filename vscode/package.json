@@ -1,6 +1,17 @@
 {
   "name": "coneditor",
   "displayName": "ConEditor",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lordhollow/ConEdit.git",
+    "directory": "vscode"
+  },
+  "homepage": "https://github.com/lordhollow/ConEdit#readme",
+  "bugs": { "url": "https://github.com/lordhollow/ConEdit/issues" },
+  "license": "SEE LICENSE IN LICENSE",
+  "categories": ["Other"],
+  "keywords": ["小説", "執筆", "連番", "章管理", "Markdown", "manuscript"],
   "publisher": "lordhollow",
   "version": "1.0.0",
   "description": "連番テキストを一つのタブで編集し、元のファイルに分割保存",
@@ -692,7 +703,7 @@
           "scope": "resource",
           "enumDescriptions": [
             "両方あれば JSON、初めて作るときは XML",
-            "XML を優先（旧アプリ互換）",
+            "XML を優先",
             "JSON を優先"
           ],
           "description": "章順ファイルの優先形式。片方だけならその形式を使います。切り替え後は結合タブを開き直してください。"
@@ -777,7 +788,7 @@
   "scripts": {
     "build": "tsc && esbuild src/extension.ts --bundle --external:vscode --platform=node --outfile=dist/extension.js",
     "test": "npm run build && node --test test/*.test.cjs",
-    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license"
+    "package": "npm run build && vsce package --no-dependencies --skip-license"
   },
   "dependencies": {
     "fast-xml-parser": "^5.3.0",
