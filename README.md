@@ -1,16 +1,21 @@
 # ConEditor for VS Code
 
+> [!IMPORTANT]
+> **原稿の破損や誤操作によるデータ消失に備え、Git で原稿の変更履歴を管理することを強く推奨します。**
+> 編集前に原稿をコミットしてください。`order.json` や `order.xml` で章順を管理している場合は、そのファイルも含めます。作業の区切りごとにコミットすると、本文と章順をまとめて元に戻せます。
+> [Git で原稿の履歴を残す手順](vscode/README.md#保存済みの原稿の履歴を-git-で残す)
+
 章ごとに分けた原稿を、一つのタブで続けて読んだり編集したりできる VS Code 拡張です。たとえば `旅の記録_02.txt` を開くと、同じフォルダーの第1章から第3章までが並び、カーソルは第2章に移動します。Ctrl+S で変更した章だけを元のファイルに保存します。
 
 ![3章を結合したタブと、現在の章・各章の文字数・冒頭を表示する章一覧](vscode/media/chapters.png)
 
 ## 最初の原稿を開く
 
-1. Windows のローカル環境で VS Code 1.100 以降を使います。[GitHub Releases](https://github.com/lordhollow/ConEdit/releases) で配布する `coneditor-1.0.1.vsix` を用意します。ソースからの作成手順は[開発手順](vscode/README.md#開発)にあります。
+1. Windows のローカル環境で VS Code 1.100 以降を使います。[GitHub Releases](https://github.com/lordhollow/ConEdit/releases/tag/v1.0.1) の **Assets** から `coneditor-1.0.1.vsix` をダウンロードします。ソースからの作成手順は[開発手順](vscode/README.md#開発)にあります。
 2. VS Code の「拡張機能」から「…」→「VSIX からのインストール」を選び、ファイルを指定します。
 3. 連番の `.txt` または `.md` を右クリックして **ConEditorで開く** を選びます。フォルダーを指定すると直下の `.txt` をまとめて開けます。
 
-Windows エクスプローラーから直接開くには、VS Code で **Ctrl+Shift+P** を押し、**ConEditor: Windows の「送る」に登録** を選んで「登録」を押します。以降は原稿を右クリックして **送る → ConEditor** を選べます。[登録と解除の手順](vscode/README.md#Windows-エクスプローラーの送る)
+Windows エクスプローラーから直接開くには、VS Code で **Ctrl+Shift+P** を押し、**ConEditor: Windows の「送る」に登録** を選び、確認画面で「登録」を押します。以前のバージョンで登録した場合は「更新」を選びます。以降は原稿を右クリックして **送る → ConEditor** を選べます。[登録と解除の手順](vscode/README.md#windows-エクスプローラーの送る)
 
 ## 原稿を編集する
 
@@ -19,4 +24,4 @@ Windows エクスプローラーから直接開くには、VS Code で **Ctrl+Sh
 - **変更を確認する**　外部での編集を検出し、競合した章の差分を確認できます。未保存の変更は既定で60秒ごとに退避します。
 - **Copilotで検索・編集する**　結合タブで編集中の本文を検索し、複数章の変更案を差分で確認してから一括承認できます。
 
-[操作ガイド・設定・復旧手順](vscode/README.md) · [変更履歴](vscode/CHANGELOG.md) · [ライセンス](vscode/LICENSE) · [依存ライブラリ](vscode/THIRD_PARTY_NOTICES.txt)
+[インストール/操作ガイド・設定・復旧手順](vscode/README.md) · [変更履歴](vscode/CHANGELOG.md) · [ライセンス](vscode/LICENSE) · [依存ライブラリ](vscode/THIRD_PARTY_NOTICES.txt)
